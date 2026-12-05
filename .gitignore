@@ -218,3 +218,17 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Predictive ML datasets & model artifacts (keep large files out of Git)
+datasets/predictive/raw/*
+!datasets/predictive/raw/.gitkeep
+datasets/predictive/processed/*
+!datasets/predictive/processed/.gitkeep
+predictive_models/**/*.pkl
+predictive_models/**/*.joblib
+predictive_models/**/*.pt
+predictive_models/**/*.pth
+predictive_models/**/*.onnx
+predictive_models/**/*.parquet
+predictive_models/**/*.csv
+
