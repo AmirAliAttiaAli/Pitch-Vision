@@ -121,11 +121,11 @@ class PassingNetworkBuilder:
             else (records[0].match_id if records else "match_001")
         )
         coord_mode = (
-            completed[0].coordinate_mode
+            ("metric_pitch" if all(e.coordinate_mode == "metric_pitch" and e.distance_m is not None for e in completed) else "pixel_fallback")
             if completed
             else (
                 "metric_pitch"
-                if (records and any(p.has_metric_coords for r in records for p in r.players.values()))
+                if (records and any(p.team_id == team_id and p.has_metric_coords for r in records for p in r.players.values()))
                 else "pixel_fallback"
             )
         )
@@ -137,12 +137,24 @@ class PassingNetworkBuilder:
             for rec in records:
                 for pid, p in rec.players.items():
                     if p.team_id == team_id:
+                        if use_metric and not p.has_metric_coords:
+                            continue
                         pos_samples[pid].append(p.position(prefer_metric=use_metric))
 
+        rec_by_frame = {r.frame_id: r for r in records or []}
         for ev in completed:
-            pos_samples[ev.actor_track_id].append(ev.start_pos)
+            start_pos, end_pos = ev.start_pos, ev.end_pos
+            if not use_metric and ev.coordinate_mode == "metric_pitch":
+                endpoints = []
+                for fid, pid in ((ev.start_frame, ev.actor_track_id), (ev.end_frame, ev.receiver_track_id)):
+                    rec = rec_by_frame.get(fid)
+                    if rec is None or (rec.ball is None and pid not in rec.players):
+                        raise ValueError("Mixed-coordinate networks require tracking records for pixel endpoints.")
+                    endpoints.append(rec.ball.center_px if rec.ball is not None else rec.players[pid].foot_px)
+                start_pos, end_pos = endpoints
+            pos_samples[ev.actor_track_id].append(start_pos)
             if ev.receiver_track_id is not None:
-                pos_samples[ev.receiver_track_id].append(ev.end_pos)
+                pos_samples[ev.receiver_track_id].append(end_pos)
 
         # Aggregate directed edges
         edge_buckets: Dict[Tuple[int, int], List[PassEvent]] = defaultdict(list)
@@ -224,6 +236,7 @@ class PassingNetworkBuilder:
         min_edge_passes: int = 1,
     ) -> Dict[int, TeamPassingNetwork]:
         team_ids = sorted({e.team_id for e in pass_events if e.team_id >= 0})
+        team_ids = sorted(set(team_ids) | {p.team_id for r in records or [] for p in r.players.values() if p.team_id >= 0})
         if not team_ids:
             team_ids = [0, 1]
         return {

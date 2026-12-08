@@ -99,6 +99,11 @@ class PassDetector:
         """Run pass spotting over a chronological sequence of tracking frames."""
         if len(records) < 3:
             return []
+        for previous, current in zip(records, records[1:]):
+            if current.match_id != previous.match_id:
+                raise ValueError("Pass detection requires one match at a time.")
+            if current.timestamp <= previous.timestamp or current.frame_id <= previous.frame_id:
+                raise ValueError("Tracking frames and timestamps must be strictly increasing.")
 
         events: List[PassEvent] = []
         event_counter = 0
@@ -122,6 +127,8 @@ class PassDetector:
                 continue
 
             poss = rec.possession
+            if poss is not None and poss.team_id < 0:
+                poss = None
             if poss is None:
                 # Check if ball left previous possessor cleanly and was never received
                 if (
@@ -186,6 +193,14 @@ class PassDetector:
             last_poss_team = curr_team
             i += 1
 
+        # A clip may end before the timeout; preserve a visible unresolved flight.
+        if last_poss_idx is not None and last_poss_player is not None and last_poss_team is not None and last_poss_idx < n - 1:
+            candidate = self._try_build_incomplete_pass(
+                records, last_poss_idx, n - 1, last_poss_player,
+                last_poss_team, event_counter + 1,
+            )
+            if candidate is not None:
+                events.append(candidate)
         return events
 
     # ------------------------------------------------------------------
@@ -213,7 +228,7 @@ class PassDetector:
         start_rec = records[release_idx]
         end_rec = records[receiver_first_idx]
 
-        flight_frames = receiver_first_idx - release_idx
+        flight_frames = end_rec.frame_id - start_rec.frame_id
         duration = max(end_rec.timestamp - start_rec.timestamp, 1.0 / max(start_rec.fps, 1.0))
 
         if flight_frames < cfg.min_flight_frames or duration > cfg.max_flight_seconds:
@@ -356,7 +371,7 @@ class PassDetector:
             if records[k].ball is not None:
                 last_ball_idx = k
 
-        if last_ball_idx is None or last_ball_idx - sender_last_idx < cfg.min_flight_frames:
+        if last_ball_idx is None or records[last_ball_idx].frame_id - start_rec.frame_id < cfg.min_flight_frames:
             return None
 
         end_rec = records[last_ball_idx]
@@ -383,7 +398,7 @@ class PassDetector:
         speed_mps = (dist_m / max(duration, 1e-3)) if dist_m is not None else None
 
         if use_metric:
-            if dist_m is None or dist_m < cfg.min_pass_distance_m or (speed_mps or 0.0) < cfg.incomplete_min_speed_mps:
+            if dist_m is None or dist_m < cfg.min_pass_distance_m or (speed_mps or 0.0) < cfg.incomplete_min_speed_mps or (speed_mps or 0.0) > cfg.max_pass_speed_mps:
                 return None
         else:
             if dist_px < cfg.min_pass_distance_px or speed_px < cfg.incomplete_min_speed_px_per_sec:
@@ -503,6 +518,8 @@ class PassDetector:
             b = records[k].ball
             if b is None:
                 continue
+            if use_metric and not b.has_metric_coords:
+                continue
             pts.append(b.position(prefer_metric=use_metric))
 
         vis_ratio = len(pts) / float(total)
@@ -528,10 +545,14 @@ class PassDetector:
     ) -> bool:
         if receiver_id not in rec.players:
             return False
+        if use_metric and not rec.players[receiver_id].has_metric_coords:
+            return False
         recv_pos = rec.players[receiver_id].position(prefer_metric=use_metric)
         radius = self.config.contested_radius_m if use_metric else self.config.contested_radius_px
         for pid, p in rec.players.items():
             if pid == receiver_id or p.team_id in (-1, receiver_team):
+                continue
+            if use_metric and not p.has_metric_coords:
                 continue
             pos = p.position(prefer_metric=use_metric)
             if math.hypot(pos[0] - recv_pos[0], pos[1] - recv_pos[1]) <= radius:

@@ -1,7 +1,7 @@
 """
 Experimental Offside Law Geometry Estimator (Member 4).
 
-Evaluates IFAB Law 11 offside geometry at the ball-release frame of forward passes:
+Evaluates IFAB Law 11 offside-position geometry at the ball-release frame of passes:
 - Identifies the second-last defending player (excluding referees).
 - Computes the offside line = ahead-most of (ball_x, second_last_defender_x).
 - Checks whether the targeted attacker is in the opponent's half and ahead of the line.
@@ -59,7 +59,7 @@ class OffsideEstimator:
         records: Sequence[FrameTrackingRecord],
         pass_events: Sequence[PassEvent],
     ) -> List[OffsideEvent]:
-        """Evaluate offside geometry for every forward/attacking pass with a receiver."""
+        """Evaluate release-position geometry for teammate passes with a receiver."""
         frame_index: Dict[int, int] = {r.frame_id: idx for idx, r in enumerate(records)}
         results: List[OffsideEvent] = []
         counter = 0
@@ -74,16 +74,8 @@ class OffsideEstimator:
             if idx is None:
                 continue
 
-            direction = self.config.attacking_direction_by_team.get(ev.team_id, 1)
-            dx = (ev.end_pos[0] - ev.start_pos[0]) * direction
-            min_dx = (
-                self.config.min_forward_gain_m
-                if ev.coordinate_mode == "metric_pitch"
-                else self.config.min_forward_gain_px
-            )
-            if dx < min_dx:
-                # Backward or lateral pass cannot be offside
-                continue
+            # Position at the teammate's touch determines offside geometry;
+            # the eventual direction of ball travel does not exempt a receiver.
 
             counter += 1
             offside_ev = self.evaluate_single_release(
@@ -115,17 +107,19 @@ class OffsideEstimator:
         rec = records[release_idx]
         direction = cfg.attacking_direction_by_team.get(attacking_team_id, 1)
 
-        if attacker_id not in rec.players:
+        if attacker_id not in rec.players or attacking_team_id < 0:
             return None
 
         attacker = rec.players[attacker_id]
+        if attacker.team_id != attacking_team_id or attacker.role == "referee":
+            return None
         defending_team = 1 - attacking_team_id if attacking_team_id in (0, 1) else -2
 
         # Collect visible defenders (exclude referees team_id == -1)
         defenders = [
             p
             for p in rec.players.values()
-            if p.team_id != -1 and (p.team_id == defending_team or (defending_team == -2 and p.team_id != attacking_team_id))
+            if p.role != "referee" and p.team_id != -1 and (p.team_id == defending_team or (defending_team == -2 and p.team_id != attacking_team_id))
         ]
 
         # Determine whether calibrated metric pitch coordinates are available
@@ -133,7 +127,8 @@ class OffsideEstimator:
             attacker.has_metric_coords
             and len(defenders) >= 2
             and all(d.has_metric_coords for d in defenders)
-            and (rec.ball is None or rec.ball.has_metric_coords)
+            and ((rec.ball is not None and rec.ball.has_metric_coords)
+                 or (rec.ball is None and passer_id in rec.players and rec.players[passer_id].has_metric_coords))
         )
 
         uncertainty_flags: List[str] = []
@@ -214,7 +209,7 @@ class OffsideEstimator:
             cal_conf = (
                 rec.calibration_confidence
                 if rec.calibration_confidence is not None
-                else (attacker.calibration_confidence or 0.75)
+                else (attacker.calibration_confidence if attacker.calibration_confidence is not None else 0.75)
             )
             cal_conf = float(np.clip(cal_conf, 0.0, 1.0))
             if cal_conf < cfg.min_calibration_confidence:
@@ -223,7 +218,10 @@ class OffsideEstimator:
             cal_err = cfg.base_calibration_error_m + (1.0 - cal_conf) * cfg.max_calibration_penalty_m
             total_unc_m = math.sqrt(cal_err**2 + (2.0 * cfg.footpoint_error_m) ** 2 + timing_err**2)
 
-            if in_own_half:
+            if cal_conf < cfg.min_calibration_confidence:
+                decision = "ambiguous_uncertain"
+                conf = 0.2
+            elif in_own_half:
                 decision = "onside"
                 conf = min(0.95, 0.75 + 0.2 * cal_conf)
             elif cal_conf < cfg.min_calibration_confidence or abs(margin) <= total_unc_m:
@@ -267,16 +265,12 @@ class OffsideEstimator:
 
         # Pixel fallback mode (uncalibrated broadcast view -> wide uncertainty bound)
         total_unc_px = math.sqrt(cfg.base_pixel_uncertainty_px**2 + timing_err**2)
+        # Image x-order is not pitch depth under broadcast perspective.
+        decision = "ambiguous_uncertain"
+        uncertainty_flags.append("pixel_geometry_not_sufficient_for_offside")
+        conf = 0.25
         if abs(margin) <= total_unc_px:
-            decision = "ambiguous_uncertain"
             uncertainty_flags.append("within_uncertainty_bound")
-            conf = 0.35
-        elif margin > total_unc_px:
-            decision = "offside"
-            conf = 0.55
-        else:
-            decision = "onside"
-            conf = 0.60
 
         return OffsideEvent(
             event_id=f"{rec.match_id}_offside_{event_seq:04d}",
@@ -317,12 +311,16 @@ class OffsideEstimator:
         if lo == hi:
             return 0.0
         r_lo, r_hi = records[lo], records[hi]
+        if any(r.scene_cut for r in records[lo + 1:hi + 1]):
+            return 0.0
         dt = r_hi.timestamp - r_lo.timestamp
         if dt <= 1e-3:
             return 0.0
 
         def _vx(tid: int) -> float:
             if tid in r_lo.players and tid in r_hi.players:
+                if use_metric and not (r_lo.players[tid].has_metric_coords and r_hi.players[tid].has_metric_coords):
+                    return 0.0
                 x0 = r_lo.players[tid].position(prefer_metric=use_metric)[0]
                 x1 = r_hi.players[tid].position(prefer_metric=use_metric)[0]
                 return (x1 - x0) / dt

@@ -7,7 +7,7 @@ Provides:
 2. PyTorch architectures (`TCNPassClassifier`, `BiLSTMPassClassifier`) ready to
    train on annotated match events (e.g., SoccerNet / Metrica / manual labels).
 3. `TemporalPassScorer`: unified inference wrapper that uses a trained PyTorch
-   checkpoint when available, or falls back to a calibrated NumPy kinematic
+   checkpoint when available, or falls back to an uncalibrated NumPy kinematic
    sequence scorer so the pipeline runs out of the box without trained weights.
 """
 
@@ -77,12 +77,22 @@ class TemporalPassFeatureExtractor:
         n = len(records)
         lo = max(0, start_idx - cfg.pad_frames_before)
         hi = min(n - 1, end_idx + cfg.pad_frames_after)
+        for k in range(lo + 1, min(start_idx + 1, n)):
+            if records[k].scene_cut:
+                lo = k
+        for k in range(end_idx + 1, hi + 1):
+            if records[k].scene_cut:
+                hi = k - 1
+                break
         slice_recs = records[lo : hi + 1]
         if not slice_recs:
             return np.zeros((cfg.window_length, len(FEATURE_NAMES)), dtype=np.float32)
 
         # Check if metric coordinates exist in this window
-        use_metric = any(r.ball is not None and r.ball.has_metric_coords for r in slice_recs)
+        spatial_states = [s for r in slice_recs for s in
+                          [r.ball, r.players.get(sender_id), r.players.get(receiver_id)]
+                          if s is not None]
+        use_metric = bool(spatial_states) and all(s.has_metric_coords for s in spatial_states)
         scale = cfg.metric_scale if use_metric else cfg.pixel_scale
 
         raw_feats: List[List[float]] = []
@@ -125,6 +135,10 @@ class TemporalPassFeatureExtractor:
                 else 0.0
             )
             any_poss = 1.0 if rec.possession is not None else 0.0
+            if rec.ball is None:
+                # Do not divide displacement across an occlusion by one frame's dt.
+                prev_ball_pos = None
+                prev_speed = 0.0
 
             raw_feats.append(
                 [
@@ -245,9 +259,14 @@ class TemporalPassScorer:
         self.device = device
         self.feature_extractor = feature_extractor or TemporalPassFeatureExtractor()
         self.model = None
-
-        if checkpoint_path is not None and TORCH_AVAILABLE:
+        if self.arch not in ("tcn", "bilstm"):
+            raise ValueError("arch must be 'tcn' or 'bilstm'.")
+        if checkpoint_path is not None:
             ckpt = Path(checkpoint_path)
+            if not ckpt.is_file():
+                raise FileNotFoundError(f"Temporal checkpoint not found: {ckpt}")
+            if not TORCH_AVAILABLE:
+                raise RuntimeError("PyTorch is required to load the requested temporal checkpoint.")
             if ckpt.exists():
                 if self.arch == "bilstm":
                     self.model = BiLSTMPassClassifier()

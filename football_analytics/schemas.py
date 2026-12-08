@@ -2,13 +2,14 @@
 Shared data contracts for FootballIQ / Pitch-Vision (Section 3 & Section 10).
 
 All intermediate tracking frames and detected events serialize cleanly to JSON / JSONL
-so downstream modules (Member 5 tactical analytics, backend API, and evaluation scripts)
+so downstream modules (Member 5 predictive analytics, backend API, and evaluation scripts)
 can consume outputs without rerunning the YOLO video pipeline.
 """
 
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
@@ -30,13 +31,14 @@ class PlayerTrackState:
 
     def position(self, prefer_metric: bool = True) -> Tuple[float, float]:
         """Return calibrated pitch (x, y) if available and preferred, else pixel footpoint."""
-        if prefer_metric and self.pitch_x is not None and self.pitch_y is not None:
+        if prefer_metric and self.has_metric_coords:
             return (float(self.pitch_x), float(self.pitch_y))
         return (float(self.foot_px[0]), float(self.foot_px[1]))
 
     @property
     def has_metric_coords(self) -> bool:
-        return self.pitch_x is not None and self.pitch_y is not None
+        return (self.pitch_x is not None and self.pitch_y is not None
+                and math.isfinite(float(self.pitch_x)) and math.isfinite(float(self.pitch_y)))
 
 
 @dataclass
@@ -51,13 +53,14 @@ class BallTrackState:
     calibration_confidence: Optional[float] = None
 
     def position(self, prefer_metric: bool = True) -> Tuple[float, float]:
-        if prefer_metric and self.pitch_x is not None and self.pitch_y is not None:
+        if prefer_metric and self.has_metric_coords:
             return (float(self.pitch_x), float(self.pitch_y))
         return (float(self.center_px[0]), float(self.center_px[1]))
 
     @property
     def has_metric_coords(self) -> bool:
-        return self.pitch_x is not None and self.pitch_y is not None
+        return (self.pitch_x is not None and self.pitch_y is not None
+                and math.isfinite(float(self.pitch_x)) and math.isfinite(float(self.pitch_y)))
 
 
 @dataclass

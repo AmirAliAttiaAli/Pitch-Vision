@@ -60,6 +60,32 @@ def _as_dict(ev: Any) -> Dict[str, Any]:
     return ev.to_dict() if hasattr(ev, "to_dict") else dict(ev)
 
 
+def _match_pairs(pairs: List[Tuple[float, int, int]]) -> List[Tuple[int, int, float]]:
+    """Maximum-cardinality matching; prefer close candidates deterministically."""
+    candidates: Dict[int, List[Tuple[float, int]]] = {}
+    for dt, pi, gi in sorted(pairs):
+        candidates.setdefault(pi, []).append((dt, gi))
+    assigned: Dict[int, Tuple[int, float]] = {}
+
+    def assign(pi: int, visited: set[int]) -> bool:
+        for dt, gi in candidates[pi]:
+            if gi in visited:
+                continue
+            visited.add(gi)
+            if gi not in assigned or assign(assigned[gi][0], visited):
+                assigned[gi] = (pi, dt)
+                return True
+        return False
+
+    for pi in sorted(candidates):
+        assign(pi, set())
+    return [(pi, gi, dt) for gi, (pi, dt) in sorted(assigned.items())]
+
+
+def _same_context(p: Dict[str, Any], g: Dict[str, Any], keys: Sequence[str]) -> bool:
+    return all(p.get(k) is None or g.get(k) is None or p[k] == g[k] for k in keys)
+
+
 def evaluate_pass_events(
     predicted: Sequence[PassEvent | Dict[str, Any]],
     ground_truth: Sequence[PassEvent | Dict[str, Any]],
@@ -70,10 +96,12 @@ def evaluate_pass_events(
 ) -> Dict[str, Any]:
     """
     Match predicted passes 1-to-1 against ground-truth passes within `time_tolerance_sec`
-    (greedy closest-timestamp matching) and compute overall + per-class Precision/Recall/F1.
+    (maximum-cardinality matching) and compute overall + per-class Precision/Recall/F1.
     """
     preds = [_as_dict(p) for p in predicted]
     gts = [_as_dict(g) for g in ground_truth]
+    if time_tolerance_sec < 0:
+        raise ValueError("time_tolerance_sec must be non-negative.")
 
     # Build candidate match pairs sorted by |start_time_pred - start_time_gt|
     pairs: List[Tuple[float, int, int]] = []
@@ -84,23 +112,15 @@ def evaluate_pass_events(
             dt = abs(pt - gt)
             if dt > time_tolerance_sec:
                 continue
+            if not _same_context(p, g, ("match_id",)):
+                continue
             if require_same_team and p.get("team_id") != g.get("team_id"):
                 continue
             if require_same_actor and p.get("actor_track_id") != g.get("actor_track_id"):
                 continue
             pairs.append((dt, pi, gi))
 
-    pairs.sort(key=lambda x: x[0])
-    matched_p: set[int] = set()
-    matched_g: set[int] = set()
-    matched_pairs: List[Tuple[int, int, float]] = []
-
-    for dt, pi, gi in pairs:
-        if pi in matched_p or gi in matched_g:
-            continue
-        matched_p.add(pi)
-        matched_g.add(gi)
-        matched_pairs.append((pi, gi, dt))
+    matched_pairs = _match_pairs(pairs)
 
     overall = _compute_prf(
         tp=len(matched_pairs),
@@ -164,6 +184,8 @@ def evaluate_offside_events(
     """
     preds = [_as_dict(p) for p in predicted]
     gts = [_as_dict(g) for g in ground_truth]
+    if time_tolerance_sec < 0:
+        raise ValueError("time_tolerance_sec must be non-negative.")
 
     labels = ("offside", "onside", "ambiguous_uncertain")
     confusion: Dict[str, Dict[str, int]] = {
@@ -176,7 +198,7 @@ def evaluate_offside_events(
         for gi, g in enumerate(gts):
             gt = float(g.get("timestamp", 0.0))
             dt = abs(pt - gt)
-            if dt <= time_tolerance_sec:
+            if dt <= time_tolerance_sec and _same_context(p, g, ("match_id", "team_id", "target_track_id")):
                 pairs.append((dt, pi, gi))
 
     pairs.sort(key=lambda x: x[0])
@@ -188,9 +210,7 @@ def evaluate_offside_events(
     fn = 0
     errors: List[float] = []
 
-    for dt, pi, gi in pairs:
-        if pi in matched_p or gi in matched_g:
-            continue
+    for pi, gi, dt in _match_pairs(pairs):
         matched_p.add(pi)
         matched_g.add(gi)
         p_dec = str(preds[pi].get("decision", "ambiguous_uncertain"))
@@ -229,34 +249,36 @@ def evaluate_offside_events(
 
 
 def format_evaluation_markdown(
-    pass_eval: Dict[str, Any],
+    pass_eval: Optional[Dict[str, Any]],
     offside_eval: Optional[OffsideEvaluationResult] = None,
 ) -> str:
     """Format evaluation metrics as a clean Markdown report."""
-    lines = [
-        "# Member 4 — Event-Level Evaluation Report",
-        "",
-        "## Pass Spotting",
-        "",
-        "| Segment | TP | FP | FN | Precision | Recall | F1 |",
-        "| :--- | ---: | ---: | ---: | ---: | ---: | ---: |",
-    ]
-    ov = pass_eval["overall"]
-    lines.append(
-        f"| **Overall** | {ov['tp']} | {ov['fp']} | {ov['fn']} | "
-        f"{ov['precision']:.3f} | {ov['recall']:.3f} | {ov['f1']:.3f} |"
-    )
-    for name, m in pass_eval.get("by_pass_length", {}).items():
+    lines = ["# Member 4 - Event-Level Evaluation Report", ""]
+    if pass_eval is not None:
+        lines = [
+            "# Member 4 — Event-Level Evaluation Report",
+            "",
+            "## Pass Spotting",
+            "",
+            "| Segment | TP | FP | FN | Precision | Recall | F1 |",
+            "| :--- | ---: | ---: | ---: | ---: | ---: | ---: |",
+        ]
+        ov = pass_eval["overall"]
         lines.append(
-            f"| Length: {name} | {m['tp']} | {m['fp']} | {m['fn']} | "
-            f"{m['precision']:.3f} | {m['recall']:.3f} | {m['f1']:.3f} |"
+            f"| **Overall** | {ov['tp']} | {ov['fp']} | {ov['fn']} | "
+            f"{ov['precision']:.3f} | {ov['recall']:.3f} | {ov['f1']:.3f} |"
         )
-    prog = pass_eval.get("progressive")
-    if prog:
-        lines.append(
-            f"| Progressive | {prog['tp']} | {prog['fp']} | {prog['fn']} | "
-            f"{prog['precision']:.3f} | {prog['recall']:.3f} | {prog['f1']:.3f} |"
-        )
+        for name, m in pass_eval.get("by_pass_length", {}).items():
+            lines.append(
+                f"| Length: {name} | {m['tp']} | {m['fp']} | {m['fn']} | "
+                f"{m['precision']:.3f} | {m['recall']:.3f} | {m['f1']:.3f} |"
+            )
+        prog = pass_eval.get("progressive")
+        if prog:
+            lines.append(
+                f"| Progressive | {prog['tp']} | {prog['fp']} | {prog['fn']} | "
+                f"{prog['precision']:.3f} | {prog['recall']:.3f} | {prog['f1']:.3f} |"
+            )
 
     if offside_eval is not None:
         dm = offside_eval.decisive_metrics
@@ -277,7 +299,7 @@ def format_evaluation_markdown(
 
 
 def save_evaluation_json(
-    pass_eval: Dict[str, Any],
+    pass_eval: Optional[Dict[str, Any]],
     offside_eval: Optional[OffsideEvaluationResult],
     path: str | Path,
 ) -> None:

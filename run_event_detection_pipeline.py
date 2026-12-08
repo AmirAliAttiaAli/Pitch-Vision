@@ -1,25 +1,19 @@
 """
 End-to-End Member 4 Event Detection Pipeline for Pitch-Vision.
 
-Supports two execution modes:
-1. Video mode (`--video path/to/match.mp4`):
-   Runs Member 1's `src/` detector + team clusterer + possession tracker,
-   saves structured `tracking_records.jsonl`, then runs Member 4 analytics.
-2. Offline JSONL mode (`--from-jsonl path/to/tracking_records.jsonl`):
-   Consumes previously saved tracking JSONL (with optional Member 3 pitch coords)
-   without rerunning YOLO, producing:
-   - pass_events.json
-   - offside_events.json
-   - passing_networks.json
-   - passing_network_team_0.png / passing_network_team_1.png
-   - offside_check_*.png (for detected offside checks)
-   - evaluation_report.json & evaluation_report.md (if --ground-truth-passes is given)
+Wired directly to Member 1's `src/` pipeline (`detector.py`, `team_clusterer.py`,
+`possession_tracker.py`, `config.py`):
+- Phase 1: Samples torso crops with `use_tracking=False`, fits GMM, then calls `detector.reset_tracker()`.
+- Phase 2: Runs ByteTrack tracking every `--process-step` frames (default 3, matching `run_team_possession_pipeline.py`), saves `tracking_records.jsonl`.
+- Phase 3: Runs Member 4 analytics (pass spotting, passing networks + 2D plots, experimental offside geometry + diagrams, optional Precision/Recall/F1 evaluation).
+- Optional Phase 4 (`--render-video`): Renders an annotated broadcast MP4 with live pass arrows, pass counters, and experimental offside alerts.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import time
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
@@ -42,31 +36,69 @@ from football_analytics.schemas import (
 )
 
 
+class _FrameTeamClassifier:
+    """Cache per-frame predictions so referee votes advance once per track/frame."""
+
+    def __init__(self, clusterer):
+        self.clusterer = clusterer
+        self.predictions = {}
+
+    def __getattr__(self, name):
+        return getattr(self.clusterer, name)
+
+    def predict_team(self, torso_bgr, track_id=None):
+        if track_id is None:
+            return self.clusterer.predict_team(torso_bgr, track_id=track_id)
+        if track_id not in self.predictions:
+            self.predictions[track_id] = self.clusterer.predict_team(torso_bgr, track_id=track_id)
+        return self.predictions[track_id]
+
+
 def extract_tracking_from_video(
     video_path: Path,
     match_id: str,
+    *,
+    sample_max_frames: Optional[int] = None,
+    sample_step: Optional[int] = None,
+    process_step: int = 3,
+    dist_threshold: Optional[float] = None,
     max_frames: Optional[int] = None,
     homography_json: Optional[Path] = None,
 ) -> List[FrameTrackingRecord]:
     """
-    Run Member 1's existing `src/` pipeline on a broadcast match video and convert
-    each frame into a `FrameTrackingRecord`.
+    Run Member 1's `src/` pipeline on a broadcast match video and convert
+    every processed frame into a Member 4 `FrameTrackingRecord`.
     """
     import cv2
     import numpy as np
 
-    # Lazy imports of Member 1's Pitch-Vision modules
-    from src.config import SAMPLE_FRAME_STEP, SAMPLE_MAX_FRAMES
+    from src.config import (
+        MODEL_PATH,
+        POSSESSION_DIST_THRESHOLD,
+        SAMPLE_FRAME_STEP,
+        SAMPLE_MAX_FRAMES,
+    )
     from src.detector import FootballDetector
     from src.possession_tracker import PossessionTracker
     from src.team_clusterer import TeamClusterer
+
+    s_max = sample_max_frames if sample_max_frames is not None else SAMPLE_MAX_FRAMES
+    s_step = sample_step if sample_step is not None else SAMPLE_FRAME_STEP
+    d_thresh = dist_threshold if dist_threshold is not None else POSSESSION_DIST_THRESHOLD
+    if process_step < 1 or s_step < 1 or s_max < 1 or (max_frames is not None and max_frames < 1):
+        raise ValueError("Frame steps and frame limits must be positive.")
+    if homography_json is not None and not homography_json.is_file():
+        raise FileNotFoundError(f"Homography file not found: {homography_json}")
 
     homographies: Dict[int, Tuple[np.ndarray, float]] = {}
     if homography_json and homography_json.exists():
         raw_h = json.loads(homography_json.read_text(encoding="utf-8"))
         for k, v in raw_h.items():
+            H = np.asarray(v["H"], dtype=np.float64)
+            if H.shape != (3, 3) or not np.isfinite(H).all() or np.linalg.matrix_rank(H) < 3:
+                raise ValueError(f"Invalid 3x3 homography at frame {k}")
             homographies[int(k)] = (
-                np.asarray(v["H"], dtype=np.float64),
+                H,
                 float(v.get("calibration_confidence", 0.8)),
             )
 
@@ -75,55 +107,74 @@ def extract_tracking_from_video(
         raise FileNotFoundError(f"Could not open video: {video_path}")
 
     fps = float(cap.get(cv2.CAP_PROP_FPS) or 25.0)
-    detector = FootballDetector()
-    clusterer = TeamClusterer(n_teams=2)
-    possession_tracker = PossessionTracker()
+    total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
 
-    # Pass 1: Sample torso crops to fit GMM team clusterer
+    detector = FootballDetector(model_path=str(MODEL_PATH))
+    clusterer = TeamClusterer(n_teams=2)
+    frame_classifier = _FrameTeamClassifier(clusterer)
+    possession_tracker = PossessionTracker(dist_threshold=d_thresh)
+
+    # Phase 1: Sample torso crops with use_tracking=False (matches run_team_possession_pipeline.py)
     crops = []
     sample_idx = 0
-    while sample_idx < SAMPLE_MAX_FRAMES:
-        ret, frame = cap.read()
-        if not ret:
-            break
-        if sample_idx % SAMPLE_FRAME_STEP == 0:
-            state = detector.process_frame(frame)
-            for p in state.players.values():
-                crops.append(clusterer.crop_torso(frame, p.bbox))
-        sample_idx += 1
+    try:
+        while cap.isOpened() and sample_idx < s_max:
+            ret, frame = cap.read()
+            if not ret:
+                break
+            if sample_idx % s_step == 0:
+                state = detector.process_frame(frame, frame_index=sample_idx, use_tracking=False)
+                for p in state.players.values():
+                    crop = clusterer.crop_torso(frame, p.bbox)
+                    if crop.size > 0:
+                        crops.append(crop)
+            sample_idx += 1
+    finally:
+        cap.release()
+    if not clusterer.fit_gmm(crops):
+        raise RuntimeError("TeamClusterer GMM failed to fit on sampled video frames.")
 
-    clusterer.fit_gmm(crops)
-    cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
+    # Reset tracker before Phase 2 so ByteTrack IDs start cleanly
+    detector.reset_tracker()
 
-    # Pass 2: Full tracking + possession extraction
+    # Phase 2: Full tracking + possession extraction
+    cap = cv2.VideoCapture(str(video_path))
     records: List[FrameTrackingRecord] = []
-    frame_id = 0
-    while True:
-        ret, frame = cap.read()
-        if not ret:
-            break
-        if max_frames is not None and frame_id >= max_frames:
-            break
+    frame_idx = 0
+    t0 = time.time()
 
-        state = detector.process_frame(frame)
-        poss_info = possession_tracker.get_possession(frame, state, clusterer)
+    try:
+        while cap.isOpened():
+            ret, frame = cap.read()
+            if not ret:
+                break
+            if max_frames is not None and frame_idx >= max_frames:
+                break
 
-        H, cal_conf = homographies.get(frame_id, (None, None))
-        rec = frame_state_to_tracking_record(
-            frame=frame,
-            frame_state=state,
-            clusterer=clusterer,
-            possession_info=poss_info,
-            match_id=match_id,
-            frame_id=frame_id,
-            fps=fps,
-            homography=H,
-            calibration_confidence=cal_conf,
-        )
-        records.append(rec)
-        frame_id += 1
+            if frame_idx % max(1, process_step) == 0:
+                state = detector.process_frame(frame, frame_index=frame_idx, use_tracking=True)
+                frame_classifier.predictions.clear()
+                poss_info = possession_tracker.get_possession(frame, state, frame_classifier)
 
-    cap.release()
+                H, cal_conf = homographies.get(frame_idx, (None, None))
+                rec = frame_state_to_tracking_record(
+                    frame=frame,
+                    frame_state=state,
+                    clusterer=frame_classifier,
+                    possession_info=poss_info,
+                    match_id=match_id,
+                    frame_id=frame_idx,
+                    fps=fps,
+                    homography=H,
+                    calibration_confidence=cal_conf,
+                )
+                records.append(rec)
+
+            if frame_idx > 0 and frame_idx % 90 == 0:
+                print(f"  -> Extracted frame {frame_idx}/{total_frames} ({time.time() - t0:.1f}s)")
+            frame_idx += 1
+    finally:
+        cap.release()
     return records
 
 
@@ -136,13 +187,27 @@ def run_member4_analytics(
     ground_truth_passes: Optional[Path] = None,
     ground_truth_offside: Optional[Path] = None,
     plot_offside_limit: int = 5,
+    source_video: Optional[Path] = None,
+    render_video: bool = False,
+    process_step: int = 3,
+    attacking_direction_by_team: Optional[Dict[int, int]] = None,
 ) -> Dict[str, object]:
     """Execute all Member 4 modules on `records` and persist outputs to `output_dir`."""
+    if not records:
+        raise ValueError("No tracking records to analyze.")
+    for label, path in (("Pass ground truth", ground_truth_passes), ("Offside ground truth", ground_truth_offside)):
+        if path is not None and not path.is_file():
+            raise FileNotFoundError(f"{label} file not found: {path}")
+    if render_video and (source_video is None or not source_video.is_file()):
+        raise ValueError("Rendering requires an existing source video.")
+    directions = attacking_direction_by_team or {0: 1, 1: -1}
+    if set(directions) != {0, 1} or set(directions.values()) != {-1, 1}:
+        raise ValueError("Teams 0 and 1 must attack in opposite directions (+1/-1).")
     output_dir.mkdir(parents=True, exist_ok=True)
 
     # 1. Pass spotting (rules + optional temporal TCN/BiLSTM scorer)
     scorer = TemporalPassScorer(arch=temporal_arch, checkpoint_path=temporal_ckpt)
-    pass_detector = PassDetector(config=PassDetectorConfig(), temporal_scorer=scorer)
+    pass_detector = PassDetector(config=PassDetectorConfig(attacking_direction_by_team=directions), temporal_scorer=scorer)
     pass_events = pass_detector.detect_passes(records)
     save_events_json(pass_events, output_dir / "pass_events.json")
 
@@ -161,7 +226,7 @@ def run_member4_analytics(
             )
 
     # 3. Experimental offside geometry with uncertainty bounds
-    offside_estimator = OffsideEstimator(config=OffsideConfig())
+    offside_estimator = OffsideEstimator(config=OffsideConfig(attacking_direction_by_team=directions))
     offside_events = offside_estimator.evaluate_passes(records, pass_events)
     save_events_json(offside_events, output_dir / "offside_events.json")
 
@@ -174,12 +239,28 @@ def run_member4_analytics(
                 output_dir / f"{ev.event_id}.png",
             )
 
-    # 4. Optional ground-truth evaluation (Precision / Recall / F1)
-    eval_summary = None
-    if ground_truth_passes and ground_truth_passes.exists():
-        gt_passes = json.loads(ground_truth_passes.read_text(encoding="utf-8"))
-        pass_eval = evaluate_pass_events(pass_events, gt_passes)
+    # 4. Optional annotated broadcast video output
+    annotated_video_out = None
+    if render_video and source_video is not None and source_video.exists():
+        from football_analytics.video_overlay import render_annotated_event_video
+        annotated_video_out = str(
+            render_annotated_event_video(
+                video_path=source_video,
+                records=records,
+                pass_events=pass_events,
+                offside_events=offside_events,
+                output_video_path=output_dir / f"{source_video.stem}_member4_events.mp4",
+                process_step=process_step,
+            )
+        )
 
+    # 5. Optional ground-truth evaluation (Precision / Recall / F1)
+    eval_summary = None
+    if ground_truth_passes is not None or ground_truth_offside is not None:
+        pass_eval = None
+        if ground_truth_passes is not None:
+            gt_passes = json.loads(ground_truth_passes.read_text(encoding="utf-8"))
+            pass_eval = evaluate_pass_events(pass_events, gt_passes)
         offside_eval = None
         if ground_truth_offside and ground_truth_offside.exists():
             gt_off = json.loads(ground_truth_offside.read_text(encoding="utf-8"))
@@ -188,7 +269,7 @@ def run_member4_analytics(
         save_evaluation_json(pass_eval, offside_eval, output_dir / "evaluation_report.json")
         md = format_evaluation_markdown(pass_eval, offside_eval)
         (output_dir / "evaluation_report.md").write_text(md, encoding="utf-8")
-        eval_summary = pass_eval["overall"]
+        eval_summary = pass_eval["overall"] if pass_eval is not None else None
 
     summary = {
         "frames_processed": len(records),
@@ -203,7 +284,10 @@ def run_member4_analytics(
             "onside": sum(1 for e in offside_events if e.decision == "onside"),
             "ambiguous_uncertain": sum(1 for e in offside_events if e.decision == "ambiguous_uncertain"),
         },
+        "annotated_video": annotated_video_out,
         "evaluation_overall": eval_summary,
+        "temporal_scorer": "trained_model" if scorer.model is not None else "kinematic_heuristic",
+        "attacking_direction_by_team": directions,
     }
     (output_dir / "event_summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
     return summary
@@ -217,18 +301,23 @@ def main() -> None:
 
     parser.add_argument("--match-id", type=str, default="match_001")
     parser.add_argument("--output-dir", type=Path, default=Path("outputs/member4_events"))
+    parser.add_argument("--process-step", type=int, default=3, help="Process every Nth video frame (default: 3)")
     parser.add_argument("--max-frames", type=int, default=None)
     parser.add_argument("--homography-json", type=Path, default=None, help="Optional Member 3 homography JSON")
     parser.add_argument("--temporal-ckpt", type=Path, default=None, help="Optional trained TCN/BiLSTM .pt weights")
     parser.add_argument("--temporal-arch", type=str, default="tcn", choices=["tcn", "bilstm"])
+    parser.add_argument("--render-video", action="store_true", help="Render annotated broadcast MP4 with pass arrows & offside alerts")
     parser.add_argument("--ground-truth-passes", type=Path, default=None)
     parser.add_argument("--ground-truth-offside", type=Path, default=None)
+    parser.add_argument("--team-0-direction", type=int, choices=[-1, 1], default=1,
+                        help="Team 0 attack direction on pitch x; team 1 uses the opposite.")
     args = parser.parse_args()
 
     if args.video is not None:
         records = extract_tracking_from_video(
             video_path=args.video,
             match_id=args.match_id,
+            process_step=args.process_step,
             max_frames=args.max_frames,
             homography_json=args.homography_json,
         )
@@ -243,6 +332,10 @@ def main() -> None:
         temporal_arch=args.temporal_arch,
         ground_truth_passes=args.ground_truth_passes,
         ground_truth_offside=args.ground_truth_offside,
+        source_video=args.video,
+        render_video=args.render_video,
+        process_step=args.process_step,
+        attacking_direction_by_team={0: args.team_0_direction, 1: -args.team_0_direction},
     )
     print(json.dumps(summary, indent=2))
 

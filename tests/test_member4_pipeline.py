@@ -12,21 +12,11 @@ import unittest
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
-import numpy as np
+try:
+    import numpy as np
+except ModuleNotFoundError:
+    np = None
 
-from football_analytics.adapters import frame_state_to_tracking_record
-from football_analytics.evaluation.event_evaluator import (
-    evaluate_offside_events,
-    evaluate_pass_events,
-    format_evaluation_markdown,
-)
-from football_analytics.offside.offside_estimator import OffsideConfig, OffsideEstimator
-from football_analytics.passing.pass_detector import PassDetector, PassDetectorConfig
-from football_analytics.passing.passing_network import PassingNetworkBuilder
-from football_analytics.passing.temporal_model import (
-    TemporalPassFeatureExtractor,
-    TemporalPassScorer,
-)
 from football_analytics.schemas import (
     BallTrackState,
     FrameTrackingRecord,
@@ -35,7 +25,21 @@ from football_analytics.schemas import (
     load_tracking_jsonl,
     save_tracking_jsonl,
 )
-from run_event_detection_pipeline import run_member4_analytics
+if np is not None:
+    from football_analytics.adapters import frame_state_to_tracking_record
+    from football_analytics.evaluation.event_evaluator import (
+        evaluate_offside_events,
+        evaluate_pass_events,
+        format_evaluation_markdown,
+    )
+    from football_analytics.offside.offside_estimator import OffsideConfig, OffsideEstimator
+    from football_analytics.passing.pass_detector import PassDetector, PassDetectorConfig
+    from football_analytics.passing.passing_network import PassingNetworkBuilder
+    from football_analytics.passing.temporal_model import (
+        TemporalPassFeatureExtractor,
+        TemporalPassScorer,
+    )
+    from run_event_detection_pipeline import run_member4_analytics
 
 
 def _make_metric_frame(
@@ -188,6 +192,7 @@ def _build_synthetic_match_sequence(fps: float = 25.0) -> List[FrameTrackingReco
     return records
 
 
+@unittest.skipIf(np is None, "NumPy and video/plot dependencies are required for the full suite")
 class TestMember4Pipeline(unittest.TestCase):
     def setUp(self) -> None:
         self.records = _build_synthetic_match_sequence(fps=25.0)
@@ -351,6 +356,312 @@ class TestMember4Pipeline(unittest.TestCase):
             self.assertTrue((out_dir / "offside_events.json").exists())
             self.assertTrue((out_dir / "passing_networks.json").exists())
             self.assertTrue((out_dir / "passing_network_team_0.png").exists())
+
+
+
+
+@unittest.skipIf(np is None, "NumPy and video/plot dependencies are required for the full suite")
+class TestMember4V2Additions(unittest.TestCase):
+    def test_exact_member1_frame_state_with_referee_and_goalkeeper(self) -> None:
+        @dataclass
+        class MockBBox:
+            x1: int
+            y1: int
+            x2: int
+            y2: int
+
+            @property
+            def center(self) -> Tuple[int, int]:
+                return (int((self.x1 + self.x2) / 2), int((self.y1 + self.y2) / 2))
+
+            @property
+            def bottom_center(self) -> Tuple[int, int]:
+                return (int((self.x1 + self.x2) / 2), self.y2)
+
+        @dataclass
+        class MockDet:
+            id: int
+            class_id: int
+            class_name: str
+            confidence: float
+            bbox: MockBBox
+
+        @dataclass
+        class MockFrameState:
+            frame_index: int
+            players: Dict[int, MockDet]
+            referees: Dict[int, MockDet]
+            ball: Optional[MockDet]
+
+        fs = MockFrameState(
+            frame_index=12,
+            players={
+                1: MockDet(1, 3, "goalkeeper", 0.91, MockBBox(50, 100, 90, 200)),
+                10: MockDet(10, 1, "player", 0.94, MockBBox(300, 120, 340, 220)),
+            },
+            referees={
+                99: MockDet(99, 2, "referee", 0.88, MockBBox(500, 150, 540, 250)),
+            },
+            ball=MockDet(0, 0, "ball", 0.85, MockBBox(318, 215, 326, 223)),
+        )
+        rec = frame_state_to_tracking_record(
+            frame=None,
+            frame_state=fs,
+            clusterer=None,
+            possession_info=None,
+            match_id="m1_exact",
+            fps=25.0,
+        )
+        self.assertEqual(rec.frame_id, 12)
+        self.assertIn(99, rec.players)
+        self.assertEqual(rec.players[99].role, "referee")
+        self.assertEqual(rec.players[99].team_id, -1)
+        self.assertEqual(rec.players[1].role, "goalkeeper")
+
+    def test_temporal_training_dataset_builder(self) -> None:
+        from football_analytics.passing.train_temporal_model import build_training_dataset
+
+        records = _build_synthetic_match_sequence(fps=25.0)
+        events = PassDetector().detect_passes(records)
+        gt = [e.to_dict() for e in events]
+        X, y = build_training_dataset(records, gt, negatives_per_positive=1)
+        self.assertGreaterEqual(len(X), len(gt))
+        self.assertEqual(X.shape[1:], (32, 10))
+        self.assertIn(1, y)
+
+    def test_metrica_loader_and_video_overlay(self) -> None:
+        import cv2
+        from football_analytics.evaluation.metrica_loader import (
+            load_metrica_pass_ground_truth,
+            load_metrica_tracking,
+        )
+        from football_analytics.video_overlay import render_annotated_event_video
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tdir = Path(tmp)
+            home_csv = tdir / "home.csv"
+            away_csv = tdir / "away.csv"
+            ev_csv = tdir / "events.csv"
+
+            home_csv.write_text(
+                ",,,Home,,Home,,\n"
+                ",,,10,,8,,\n"
+                "Period,Frame,Time [s],Player10,,Player8,,Ball,\n"
+                "1,0,0.00,0.40,0.50,0.55,0.50,0.40,0.50\n"
+                "1,1,0.04,0.40,0.50,0.55,0.50,0.45,0.50\n"
+                "1,2,0.08,0.40,0.50,0.55,0.50,0.55,0.50\n",
+                encoding="utf-8",
+            )
+            away_csv.write_text(
+                ",,,Away,,\n"
+                ",,,4,,\n"
+                "Period,Frame,Time [s],Player4,,Ball,\n"
+                "1,0,0.00,0.75,0.50,0.40,0.50\n"
+                "1,1,0.04,0.75,0.50,0.45,0.50\n"
+                "1,2,0.08,0.75,0.50,0.55,0.50\n",
+                encoding="utf-8",
+            )
+            ev_csv.write_text(
+                "Team,Type,Subtype,Period,Start Frame,Start Time [s],End Frame,End Time [s],From,To\n"
+                "Home,PASS,,1,0,0.00,2,0.08,Player10,Player8\n",
+                encoding="utf-8",
+            )
+
+            recs = load_metrica_tracking(home_csv, away_csv)
+            gt = load_metrica_pass_ground_truth(ev_csv)
+            self.assertEqual(len(recs), 3)
+            self.assertEqual(len(gt), 1)
+            self.assertEqual(gt[0]["actor_track_id"], 10)
+            self.assertEqual(gt[0]["receiver_track_id"], 8)
+
+            # Mini synthetic video overlay test
+            vid_in = tdir / "mini.mp4"
+            fourcc = cv2.VideoWriter_fourcc(*"mp4v")
+            vw = cv2.VideoWriter(str(vid_in), fourcc, 25.0, (640, 360))
+            for _ in range(15):
+                vw.write(np.zeros((360, 640, 3), dtype=np.uint8))
+            vw.release()
+
+            seq = _build_synthetic_match_sequence(fps=25.0)[:15]
+            out_vid = render_annotated_event_video(
+                video_path=vid_in,
+                records=seq,
+                pass_events=[],
+                offside_events=[],
+                output_video_path=tdir / "mini_out.mp4",
+                process_step=1,
+            )
+            self.assertTrue(out_vid.exists() and out_vid.stat().st_size > 1000)
+
+
+class TestMember4Contracts(unittest.TestCase):
+    """Contract and evaluation regressions runnable without vision/ML libraries."""
+
+    def test_jsonl_roundtrip(self):
+        record = FrameTrackingRecord(
+            match_id="contract", frame_id=3, timestamp=0.12,
+            players={7: PlayerTrackState(track_id=7, team_id=0, foot_px=(5, 6))},
+            ball=BallTrackState(center_px=(5, 6)), scene_cut=True,
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "records.jsonl"
+            save_tracking_jsonl([record], path)
+            self.assertEqual(load_tracking_jsonl(path)[0].to_dict(), record.to_dict())
+
+    def test_nonfinite_coordinates_are_not_metric(self):
+        player = PlayerTrackState(track_id=1, team_id=0, pitch_x=float("nan"), pitch_y=2, foot_px=(8, 9))
+        ball = BallTrackState(pitch_x=float("inf"), pitch_y=2, center_px=(8, 9))
+        self.assertFalse(player.has_metric_coords)
+        self.assertFalse(ball.has_metric_coords)
+        self.assertEqual(player.position(), (8, 9))
+        self.assertEqual(ball.position(), (8, 9))
+
+    def test_evaluation_maximizes_one_to_one_matches(self):
+        from football_analytics.evaluation.event_evaluator import evaluate_pass_events
+        # Greedy closest-time matching loses the second valid match here.
+        predicted = [{"start_time": t, "team_id": 0} for t in (0.1, -0.2)]
+        truth = [{"start_time": t, "team_id": 0} for t in (0.0, 0.9)]
+        result = evaluate_pass_events(predicted, truth, time_tolerance_sec=1.0)
+        self.assertEqual(result["overall"]["tp"], 2)
+        self.assertEqual(result["overall"]["fp"], 0)
+
+    def test_evaluation_never_matches_different_matches(self):
+        from football_analytics.evaluation.event_evaluator import evaluate_pass_events
+        result = evaluate_pass_events(
+            [{"match_id": "a", "team_id": 0, "start_time": 1}],
+            [{"match_id": "b", "team_id": 0, "start_time": 1}],
+        )
+        self.assertEqual(result["overall"]["tp"], 0)
+
+    def test_offside_evaluation_matches_receiver_identity(self):
+        from football_analytics.evaluation.event_evaluator import evaluate_offside_events
+        result = evaluate_offside_events(
+            [{"timestamp": 1, "target_track_id": 9, "decision": "offside"}],
+            [{"timestamp": 1, "target_track_id": 8, "decision": "offside"}],
+        )
+        self.assertEqual((result.decisive_metrics.tp, result.decisive_metrics.fp, result.decisive_metrics.fn), (0, 1, 1))
+
+    def test_offside_only_report(self):
+        from football_analytics.evaluation.event_evaluator import evaluate_offside_events, format_evaluation_markdown, save_evaluation_json
+        result = evaluate_offside_events([], [])
+        report = format_evaluation_markdown(None, result)
+        self.assertIn("Experimental Offside Estimation", report)
+        self.assertNotIn("Pass Spotting", report)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "evaluation.json"
+            save_evaluation_json(None, result, path)
+            import json
+            self.assertIsNone(json.loads(path.read_text())["pass_evaluation"])
+
+    def test_metrica_rejects_nonfinite_values(self):
+        from football_analytics.evaluation.metrica_loader import _safe_float
+        for value in ("nan", "inf", "-inf", "", "bad"):
+            self.assertIsNone(_safe_float(value))
+        self.assertEqual(_safe_float("0.25"), 0.25)
+
+    def test_metrica_tracking_and_away_event_ids_align(self):
+        from football_analytics.evaluation.metrica_loader import load_metrica_tracking, load_metrica_pass_ground_truth
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            home, away, events = (root / name for name in ("home.csv", "away.csv", "events.csv"))
+            header = ",,,Home,,\n,,,4,,\nPeriod,Frame,Time [s],Player4,,Ball,\n"
+            home.write_text(header + "1,1,0.04,0.1,0.5,0.7,0.5\n")
+            away.write_text(header.replace("Home", "Away") + "1,1,0.04,0.7,0.5,0.7,0.5\n")
+            events.write_text("Team,Type,Start Frame,Start Time [s],End Frame,End Time [s],From,To\nAway,PASS,1,0.04,2,0.08,Player4,Player5\n")
+            record = load_metrica_tracking(home, away)[0]
+            event = load_metrica_pass_ground_truth(events)[0]
+            self.assertEqual(event["actor_track_id"], 104)
+            self.assertIn(event["actor_track_id"], record.players)
+            self.assertEqual(record.possession.player_id, 104)
+
+
+@unittest.skipIf(np is None, "NumPy required for analytics regression tests")
+class TestMember4ReviewRegressions(unittest.TestCase):
+    def test_adapter_keeps_goalkeeper_role_with_unknown_team(self):
+        from types import SimpleNamespace
+        from football_analytics.adapters import _infer_role, _project_point_homography
+        self.assertEqual(_infer_role(SimpleNamespace(class_id=3, class_name="goalkeeper"), -1), "goalkeeper")
+        self.assertEqual(_infer_role(SimpleNamespace(class_id=1, class_name="player"), -1), "player")
+        self.assertEqual(_project_point_homography((2, 3), np.full((3, 3), np.nan)), (None, None))
+
+    def test_sparse_sampling_preserves_pass(self):
+        records = _build_synthetic_match_sequence()
+        events = PassDetector().detect_passes([records[i] for i in (0, 10, 25)])
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0].receiver_track_id, 8)
+
+    def test_missing_checkpoint_does_not_silently_fallback(self):
+        with self.assertRaises(FileNotFoundError):
+            TemporalPassScorer(checkpoint_path=Path("missing-review-checkpoint.pt"))
+
+    def test_unsorted_tracking_rejected(self):
+        records = _build_synthetic_match_sequence()[:3]
+        with self.assertRaises(ValueError):
+            PassDetector().detect_passes(list(reversed(records)))
+
+    def test_pixel_offside_is_uncertain(self):
+        records = _build_synthetic_match_sequence()
+        for record in records:
+            for player in record.players.values():
+                player.pitch_x = player.pitch_y = None
+            if record.ball:
+                record.ball.pitch_x = record.ball.pitch_y = None
+        event = OffsideEstimator().evaluate_single_release(records, 35, 8, 9, 0)
+        self.assertEqual(event.decision, "ambiguous_uncertain")
+
+    def test_zero_calibration_is_not_replaced_by_default(self):
+        record = _build_synthetic_match_sequence()[35]
+        record.calibration_confidence = None
+        record.players[9].calibration_confidence = 0.0
+        event = OffsideEstimator().evaluate_single_release([record], 0, 8, 9, 0)
+        self.assertEqual(event.decision, "ambiguous_uncertain")
+        self.assertIn("low_calibration_confidence", event.uncertainty_flags)
+
+    def test_team_votes_cached_once_per_frame(self):
+        from run_event_detection_pipeline import _FrameTeamClassifier
+        class Clusterer:
+            calls = 0
+            def predict_team(self, crop, track_id=None):
+                self.calls += 1
+                return (0, 0.9, (255, 0, 0))
+        clusterer = Clusterer()
+        wrapper = _FrameTeamClassifier(clusterer)
+        wrapper.predict_team(None, track_id=7)
+        wrapper.predict_team(None, track_id=7)
+        self.assertEqual(clusterer.calls, 1)
+        wrapper.predictions.clear()
+        wrapper.predict_team(None, track_id=7)
+        self.assertEqual(clusterer.calls, 2)
+
+    def test_training_rejects_labels_outside_partition(self):
+        from football_analytics.passing.train_temporal_model import build_training_dataset
+        records = _build_synthetic_match_sequence()[:30]
+        X, y = build_training_dataset(records, [{"start_time": 10, "end_time": 11}])
+        self.assertEqual(len(y), 0)
+
+    def test_backward_ball_path_does_not_skip_release_geometry(self):
+        from football_analytics.schemas import PassEvent
+        record = _build_synthetic_match_sequence()[35]
+        event = PassEvent(event_id="backward", match_id=record.match_id, start_frame=record.frame_id,
+                          actor_track_id=8, receiver_track_id=9, team_id=0, receiver_team_id=0,
+                          start_pos=(54, 32), end_pos=(50, 32), coordinate_mode="metric_pitch")
+        checks = OffsideEstimator().evaluate_passes([record], [event])
+        self.assertEqual(len(checks), 1)
+        self.assertEqual(checks[0].decision, "offside")
+
+    def test_mixed_calibration_network_uses_pixel_units_consistently(self):
+        records = _build_synthetic_match_sequence()
+        events = PassDetector().detect_passes(records)
+        # One event is uncalibrated; reconstruct its endpoints from pixel tracking.
+        event = events[1]
+        event.coordinate_mode = "pixel_fallback"
+        event.distance_m = None
+        event.start_pos = records[event.start_frame].ball.center_px
+        event.end_pos = records[event.end_frame].ball.center_px
+        net = PassingNetworkBuilder().build_for_team(events, 0, records)
+        self.assertEqual(net.coordinate_mode, "pixel_fallback")
+        self.assertEqual(net.summary["distance_unit"], "pixels")
+        self.assertGreater(net.nodes[8].avg_x, 500)
 
 
 if __name__ == "__main__":
