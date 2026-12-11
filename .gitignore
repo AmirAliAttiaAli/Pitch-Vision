@@ -218,3 +218,10 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Local analytics outputs
+/artifacts/xg/
+/artifacts/xt/
+/artifacts/match_phases/
+/artifacts/tactical_report/
+/artifacts/integration/
