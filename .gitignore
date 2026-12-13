@@ -232,3 +232,9 @@ predictive_models/**/*.onnx
 predictive_models/**/*.parquet
 predictive_models/**/*.csv
 
+# Local analytics outputs
+/artifacts/xg/
+/artifacts/xt/
+/artifacts/match_phases/
+/artifacts/tactical_report/
+/artifacts/integration/
