@@ -114,10 +114,11 @@ class TemporalPassFeatureExtractor:
             if rec.ball is not None:
                 bpos = rec.ball.position(prefer_metric=use_metric)
                 if prev_ball_pos is not None:
-                    vx = (bpos[0] - prev_ball_pos[0]) / (dt * scale)
-                    vy = (bpos[1] - prev_ball_pos[1]) / (dt * scale)
+                    safe_dt = max(dt, 1e-3)
+                    vx = (bpos[0] - prev_ball_pos[0]) / (safe_dt * scale)
+                    vy = (bpos[1] - prev_ball_pos[1]) / (safe_dt * scale)
                     speed = math.hypot(vx, vy)
-                    accel = (speed - prev_speed) / max(dt, 1e-3)
+                    accel = (speed - prev_speed) / safe_dt
                 prev_ball_pos = bpos
                 prev_speed = speed
 
@@ -272,7 +273,10 @@ class TemporalPassScorer:
                     self.model = BiLSTMPassClassifier()
                 else:
                     self.model = TCNPassClassifier()
-                state = torch.load(ckpt, map_location=device)
+                try:
+                    state = torch.load(ckpt, map_location=device, weights_only=True)
+                except TypeError:
+                    state = torch.load(ckpt, map_location=device)
                 self.model.load_state_dict(state)
                 self.model.to(device)
                 self.model.eval()

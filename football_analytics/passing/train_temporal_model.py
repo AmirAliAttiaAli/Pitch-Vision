@@ -65,16 +65,20 @@ def build_training_dataset(
     for gt in ground_truth_passes:
         if gt.get("match_id", records[0].match_id) != records[0].match_id:
             continue
-        if "start_time" in gt:
-            start = float(gt["start_time"])
-            end = float(gt.get("end_time", start))
+        start_time = gt.get("start_time")
+        end_time = gt.get("end_time")
+        start_frame = gt.get("start_frame")
+        end_frame = gt.get("end_frame")
+        if start_time is not None:
+            start = float(start_time)
+            end = float(start_time if end_time is None else end_time)
             if end < times[0] or start > times[-1]:
                 continue
             a = int(np.argmin(np.abs(times - start)))
             b = int(np.argmin(np.abs(times - end)))
-        elif "start_frame" in gt:
-            start = int(gt["start_frame"])
-            end = int(gt.get("end_frame", start))
+        elif start_frame is not None:
+            start = int(start_frame)
+            end = int(start_frame if end_frame is None else end_frame)
             if end < records[0].frame_id or start > records[-1].frame_id:
                 continue
             a = min(range(len(records)), key=lambda i: abs(records[i].frame_id - start))
@@ -86,24 +90,28 @@ def build_training_dataset(
     for gt in ground_truth_passes:
         if gt.get("match_id", records[0].match_id) != records[0].match_id:
             continue
+        start_time = gt.get("start_time")
+        end_time = gt.get("end_time")
+        start_frame = gt.get("start_frame")
+        end_frame = gt.get("end_frame")
         # Do not clamp out-of-split labels to the first/last available frame.
-        if "start_time" in gt and not times[0] <= float(gt["start_time"]) <= times[-1]:
+        if start_time is not None and not times[0] <= float(start_time) <= times[-1]:
             continue
-        if "end_time" in gt and not times[0] <= float(gt["end_time"]) <= times[-1]:
+        if end_time is not None and not times[0] <= float(end_time) <= times[-1]:
             continue
-        if "start_time" not in gt and gt.get("start_frame") not in frame_to_idx:
+        if start_time is None and (start_frame is None or int(start_frame) not in frame_to_idx):
             continue
-        if "end_time" not in gt and "end_frame" in gt and gt["end_frame"] not in frame_to_idx:
+        if end_time is None and end_frame is not None and int(end_frame) not in frame_to_idx:
             continue
-        if "start_frame" in gt and gt["start_frame"] in frame_to_idx:
-            s_idx = frame_to_idx[int(gt["start_frame"])]
+        if start_frame is not None and int(start_frame) in frame_to_idx:
+            s_idx = frame_to_idx[int(start_frame)]
         else:
-            s_idx = int(np.argmin(np.abs(times - float(gt.get("start_time", 0.0)))))
+            s_idx = int(np.argmin(np.abs(times - float(start_time))))
 
-        if "end_frame" in gt and gt["end_frame"] in frame_to_idx:
-            e_idx = frame_to_idx[int(gt["end_frame"])]
-        elif "end_time" in gt:
-            e_idx = int(np.argmin(np.abs(times - float(gt["end_time"]))))
+        if end_frame is not None and int(end_frame) in frame_to_idx:
+            e_idx = frame_to_idx[int(end_frame)]
+        elif end_time is not None:
+            e_idx = int(np.argmin(np.abs(times - float(end_time))))
         else:
             e_idx = min(len(records) - 1, s_idx + 15)
 
@@ -112,7 +120,8 @@ def build_training_dataset(
         if any(r.scene_cut for r in records[s_idx + 1:e_idx + 1]):
             continue
 
-        sender = int(gt.get("actor_track_id", -1))
+        raw_sender = gt.get("actor_track_id")
+        sender = int(raw_sender) if raw_sender is not None else -1
         receiver = gt.get("receiver_track_id")
         receiver_id = int(receiver) if receiver is not None else None
 

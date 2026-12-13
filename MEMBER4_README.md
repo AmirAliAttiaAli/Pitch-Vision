@@ -32,15 +32,20 @@ The project PDF additionally assigns formation recognition, heatmaps and selecte
 - Check offside release geometry regardless of eventual pass direction, preserve zero calibration confidence, and return uncertain pixel-only decisions.
 - Remove the unprojected vertical defender line from broadcast overlays; a proper pitch-depth line requires inverse calibration.
 - Validate writer/input paths and close video readers/writers when processing raises an exception.
+- Reject missing endpoint positions instead of fabricating passes from `(0, 0)`, and allow a new post-cut possession segment to start on a `scene_cut` frame while still breaking pre-cut continuity.
+- Clamp metric Law 11 offside lines to the halfway line so own-half attackers never receive contradictory positive margins, preserve metric coordinate mode when fewer than two defenders are visible, align metric `margin_px` sign with attacking direction, and skip uncalibrated entities in metric offside diagrams.
+- Sanitize non-finite pre-mapped pitch coordinates in the adapter, avoid overwriting player roles on unknown-team (`-1`) possession snapshots, guard nullable JSON fields in temporal dataset construction, load PyTorch checkpoints with `weights_only=True`, normalize offside evaluation decision casing, and include outcome breakdowns in Markdown reports.
+- Harden FPS metadata parsing, dynamic offside badge sizing, pixel-fallback pass arrow endpoints, and zero-frame mismatch checks in the video overlay renderer and CLI runner.
 
 The offside geometry follows the positional conditions in [IFAB Law 11](https://www.theifab.com/laws/latest/offside/). It does not implement every offence/restart exception and uses footpoints rather than all eligible body parts. Its labels describe experimental position estimates, not official refereeing decisions.
 
 ## Verification performed
 
-- All 16 Member 4 Python files compile successfully.
-- 27 tests discovered: 8 dependency-free tests passed; 19 analytics/video/ML tests were skipped because NumPy is unavailable in the default interpreter.
-- Git whitespace checks passed. Changed paths are restricted to Member 4 files; teammate source files remain unchanged.
-- Real video inference, plotting, learned-model training/inference and full integration remain unverified in this environment.
+- All 16 Member 4 Python files compile cleanly (`py_compile`).
+- In the `ml` Conda environment (Python 3.12 with NumPy and Matplotlib): 35 tests discovered — 34 passed, 0 failed, 1 skipped (`test_video_overlay`, requiring OpenCV).
+- In the default Python 3.13 interpreter (stdlib only): 10 dependency-free contract/evaluation/Metrica tests passed; 25 NumPy/OpenCV tests were cleanly skipped.
+- Changed paths are restricted to Member 4 files; teammate source files remain unchanged.
+- Real video inference (`cv2`/`ultralytics`/`torch`), video overlay rendering (`cv2`), and PyTorch temporal model training remain to be executed in an environment with OpenCV, PyTorch, and Ultralytics installed.
 
 ## Run checks
 

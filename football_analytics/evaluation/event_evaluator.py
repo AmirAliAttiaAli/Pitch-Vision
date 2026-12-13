@@ -213,8 +213,8 @@ def evaluate_offside_events(
     for pi, gi, dt in _match_pairs(pairs):
         matched_p.add(pi)
         matched_g.add(gi)
-        p_dec = str(preds[pi].get("decision", "ambiguous_uncertain"))
-        g_dec = str(gts[gi].get("decision", "onside"))
+        p_dec = str(preds[pi].get("decision", "ambiguous_uncertain")).strip().lower()
+        g_dec = str(gts[gi].get("decision", "onside")).strip().lower()
         if g_dec in confusion and p_dec in confusion[g_dec]:
             confusion[g_dec][p_dec] += 1
 
@@ -229,13 +229,15 @@ def evaluate_offside_events(
 
     # Unmatched predicted offsides count as FP; unmatched GT offsides count as FN
     for pi, p in enumerate(preds):
-        if pi not in matched_p and p.get("decision") == "offside":
+        if pi not in matched_p and str(p.get("decision", "")).strip().lower() == "offside":
             fp += 1
     for gi, g in enumerate(gts):
-        if gi not in matched_g and g.get("decision") == "offside":
+        if gi not in matched_g and str(g.get("decision", "")).strip().lower() == "offside":
             fn += 1
 
-    amb_count = sum(1 for p in preds if p.get("decision") == "ambiguous_uncertain")
+    amb_count = sum(
+        1 for p in preds if str(p.get("decision", "")).strip().lower() == "ambiguous_uncertain"
+    )
     amb_rate = (amb_count / len(preds)) if preds else 0.0
 
     return OffsideEvaluationResult(
@@ -253,16 +255,16 @@ def format_evaluation_markdown(
     offside_eval: Optional[OffsideEvaluationResult] = None,
 ) -> str:
     """Format evaluation metrics as a clean Markdown report."""
-    lines = ["# Member 4 - Event-Level Evaluation Report", ""]
+    lines = ["# Member 4 — Event-Level Evaluation Report", ""]
     if pass_eval is not None:
-        lines = [
-            "# Member 4 — Event-Level Evaluation Report",
-            "",
-            "## Pass Spotting",
-            "",
-            "| Segment | TP | FP | FN | Precision | Recall | F1 |",
-            "| :--- | ---: | ---: | ---: | ---: | ---: | ---: |",
-        ]
+        lines.extend(
+            [
+                "## Pass Spotting",
+                "",
+                "| Segment | TP | FP | FN | Precision | Recall | F1 |",
+                "| :--- | ---: | ---: | ---: | ---: | ---: | ---: |",
+            ]
+        )
         ov = pass_eval["overall"]
         lines.append(
             f"| **Overall** | {ov['tp']} | {ov['fp']} | {ov['fn']} | "
@@ -271,6 +273,11 @@ def format_evaluation_markdown(
         for name, m in pass_eval.get("by_pass_length", {}).items():
             lines.append(
                 f"| Length: {name} | {m['tp']} | {m['fp']} | {m['fn']} | "
+                f"{m['precision']:.3f} | {m['recall']:.3f} | {m['f1']:.3f} |"
+            )
+        for name, m in pass_eval.get("by_outcome", {}).items():
+            lines.append(
+                f"| Outcome: {name} | {m['tp']} | {m['fp']} | {m['fn']} | "
                 f"{m['precision']:.3f} | {m['recall']:.3f} | {m['f1']:.3f} |"
             )
         prog = pass_eval.get("progressive")

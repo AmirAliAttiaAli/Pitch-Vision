@@ -11,6 +11,7 @@ Verified against Pitch-Vision's actual `src/`:
 
 from __future__ import annotations
 
+import math
 from typing import Any, Dict, Optional, Tuple
 import numpy as np
 
@@ -24,6 +25,18 @@ from football_analytics.schemas import (
 
 def _extract_bbox_tuple(bbox: Any) -> Tuple[float, float, float, float]:
     return (float(bbox.x1), float(bbox.y1), float(bbox.x2), float(bbox.y2))
+
+
+def _sanitize_metric_pair(
+    coords: Optional[Tuple[float, float]],
+) -> Tuple[Optional[float], Optional[float]]:
+    """Return finite float (x, y) pitch coordinates or (None, None)."""
+    if coords is None or len(coords) < 2:
+        return (None, None)
+    x, y = float(coords[0]), float(coords[1])
+    if not (math.isfinite(x) and math.isfinite(y)):
+        return (None, None)
+    return (x, y)
 
 
 def _project_point_homography(
@@ -110,7 +123,7 @@ def frame_state_to_tracking_record(
             role = "referee"
 
         if pitch_coords_by_track and track_id in pitch_coords_by_track:
-            px, py = pitch_coords_by_track[track_id]
+            px, py = _sanitize_metric_pair(pitch_coords_by_track[track_id])
         else:
             px, py = _project_point_homography(foot_px, homography)
 
@@ -137,7 +150,7 @@ def frame_state_to_tracking_record(
             foot_px = (float(bbox.bottom_center[0]), float(bbox.bottom_center[1]))
             det_conf = float(getattr(obj, "confidence", getattr(obj, "conf", 1.0)))
             px, py = (
-                pitch_coords_by_track[track_id]
+                _sanitize_metric_pair(pitch_coords_by_track[track_id])
                 if (pitch_coords_by_track and track_id in pitch_coords_by_track)
                 else _project_point_homography(foot_px, homography)
             )
@@ -161,7 +174,7 @@ def frame_state_to_tracking_record(
         center_px = (float(bb.center[0]), float(bb.center[1]))
         ball_conf = float(getattr(raw_ball, "confidence", getattr(raw_ball, "conf", 1.0)))
         if ball_pitch_coords is not None:
-            bpx, bpy = float(ball_pitch_coords[0]), float(ball_pitch_coords[1])
+            bpx, bpy = _sanitize_metric_pair(ball_pitch_coords)
         else:
             bpx, bpy = _project_point_homography(center_px, homography)
         ball_out = BallTrackState(
@@ -184,7 +197,7 @@ def frame_state_to_tracking_record(
             confidence=float(possession_info.confidence),
         )
         # Keep possessor's team_id consistent with confirmed possession
-        if poss_out.player_id in players_out:
+        if poss_out.team_id >= 0 and poss_out.player_id in players_out:
             players_out[poss_out.player_id].team_id = poss_out.team_id
             if players_out[poss_out.player_id].role == "referee":
                 players_out[poss_out.player_id].role = "player"

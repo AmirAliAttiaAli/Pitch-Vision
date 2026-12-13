@@ -10,6 +10,7 @@ Draws a clean broadcast-style HUD on top of match footage showing:
 
 from __future__ import annotations
 
+import math
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
 import cv2
@@ -24,24 +25,6 @@ def _team_color_bgr(team_id: int) -> Tuple[int, int, int]:
     if team_id == 1:
         return (38, 38, 220)  # Red-ish BGR
     return (255, 0, 255)      # Magenta for referee
-
-
-def _draw_dashed_vline(
-    img: np.ndarray,
-    x: int,
-    color: Tuple[int, int, int],
-    thickness: int = 2,
-    dash_len: int = 12,
-    gap_len: int = 8,
-) -> None:
-    h, w = img.shape[:2]
-    if x < 0 or x >= w:
-        return
-    y = 0
-    while y < h:
-        y_end = min(h - 1, y + dash_len)
-        cv2.line(img, (x, y), (x, y_end), color, thickness)
-        y += dash_len + gap_len
 
 
 def render_annotated_event_video(
@@ -70,7 +53,8 @@ def render_annotated_event_video(
     if not cap.isOpened():
         raise FileNotFoundError(f"Could not open video for rendering: {video_path}")
 
-    fps = float(cap.get(cv2.CAP_PROP_FPS) or 25.0)
+    raw_fps = float(cap.get(cv2.CAP_PROP_FPS))
+    fps = raw_fps if (math.isfinite(raw_fps) and raw_fps > 0) else 25.0
     width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
     height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
     out_fps = max(1.0, fps / max(1, process_step))
@@ -94,6 +78,7 @@ def render_annotated_event_video(
             raise RuntimeError(f"Could not open video writer: {output_video_path}")
 
     rec_by_frame: Dict[int, FrameTrackingRecord] = {r.frame_id: r for r in records}
+    frames_written = 0
 
     try:
         frame_idx = 0
@@ -142,8 +127,12 @@ def render_annotated_event_video(
                 p_end = None
                 if ev.actor_track_id in rec.players:
                     p_start = tuple(int(v) for v in rec.players[ev.actor_track_id].foot_px)
+                elif ev.coordinate_mode == "pixel_fallback":
+                    p_start = (int(ev.start_pos[0]), int(ev.start_pos[1]))
                 if ev.receiver_track_id is not None and ev.receiver_track_id in rec.players:
                     p_end = tuple(int(v) for v in rec.players[ev.receiver_track_id].foot_px)
+                elif ev.coordinate_mode == "pixel_fallback":
+                    p_end = (int(ev.end_pos[0]), int(ev.end_pos[1]))
 
                 if p_start and p_end:
                     arrow_col = (0, 215, 255) if ev.is_progressive else _team_color_bgr(ev.team_id)
@@ -170,13 +159,17 @@ def render_annotated_event_video(
                 # A pitch-space line needs inverse calibration to project onto video.
                 # A vertical line through the defender would misrepresent perspective.
 
-                cv2.rectangle(annotated, (20, height - 62), (470, height - 18), (20, 20, 20), -1)
-                cv2.rectangle(annotated, (20, height - 62), (470, height - 18), badge_col, 2)
                 txt = f"OFFSIDE EST (NON-VAR): {ov.decision.upper()} (conf {ov.confidence:.2f})"
+                (txt_w, _), _ = cv2.getTextSize(txt, cv2.FONT_HERSHEY_SIMPLEX, 0.50, 1)
+                box_x2 = min(width - 10, max(470, 40 + txt_w))
+                box_y1 = max(10, height - 62)
+                box_y2 = max(box_y1 + 24, height - 18)
+                cv2.rectangle(annotated, (20, box_y1), (box_x2, box_y2), (20, 20, 20), -1)
+                cv2.rectangle(annotated, (20, box_y1), (box_x2, box_y2), badge_col, 2)
                 cv2.putText(
                     annotated,
                     txt,
-                    (30, height - 34),
+                    (30, box_y2 - 16),
                     cv2.FONT_HERSHEY_SIMPLEX,
                     0.50,
                     (255, 255, 255),
@@ -189,7 +182,7 @@ def render_annotated_event_video(
             t0_prog = sum(1 for e in pass_events if e.end_frame <= frame_idx and e.team_id == 0 and e.is_progressive)
             t1_prog = sum(1 for e in pass_events if e.end_frame <= frame_idx and e.team_id == 1 and e.is_progressive)
 
-            bar_w = min(760, width - 40)
+            bar_w = min(760, max(10, width - 40))
             x1 = (width - bar_w) // 2
             overlay = annotated.copy()
             cv2.rectangle(overlay, (x1, 14), (x1 + bar_w, 58), (18, 18, 18), -1)
@@ -214,6 +207,7 @@ def render_annotated_event_video(
             else:
                 writer.write(annotated)
 
+            frames_written += 1
             frame_idx += 1
     finally:
         cap.release()
@@ -221,5 +215,8 @@ def render_annotated_event_video(
             writer.close()
         else:
             writer.release()
+
+    if frames_written == 0:
+        raise ValueError("No video frames matched the supplied tracking record frame_ids.")
 
     return output_video_path

@@ -118,13 +118,12 @@ class PassDetector:
         while i < n:
             rec = records[i]
 
-            # Scene cut invalidates in-flight continuity
+            # Scene cut invalidates in-flight continuity from before the cut,
+            # while still allowing a fresh post-cut possession segment to start here.
             if rec.scene_cut:
                 last_poss_idx = None
                 last_poss_player = None
                 last_poss_team = None
-                i += 1
-                continue
 
             poss = rec.possession
             if poss is not None and poss.team_id < 0:
@@ -220,8 +219,8 @@ class PassDetector:
     ) -> Optional[PassEvent]:
         cfg = self.config
 
-        # Ensure no scene cut occurred between sender and receiver
-        if any(records[k].scene_cut for k in range(sender_last_idx, receiver_first_idx + 1)):
+        # Ensure no scene cut occurred after sender's last frame through reception
+        if any(records[k].scene_cut for k in range(sender_last_idx + 1, receiver_first_idx + 1)):
             return None
 
         release_idx = self._refine_release_index(records, sender_last_idx, receiver_first_idx, sender_id)
@@ -237,6 +236,8 @@ class PassDetector:
         # Determine coordinate mode (metric pitch if both endpoints have calibrated coords)
         start_pos_m, start_pos_px = self._get_event_position(start_rec, sender_id)
         end_pos_m, end_pos_px = self._get_event_position(end_rec, receiver_id)
+        if start_pos_px is None or end_pos_px is None:
+            return None
 
         use_metric = start_pos_m is not None and end_pos_m is not None
         dist_px = math.hypot(end_pos_px[0] - start_pos_px[0], end_pos_px[1] - start_pos_px[1])
@@ -381,7 +382,7 @@ class PassDetector:
 
         start_m, start_px = self._get_event_position(start_rec, sender_id)
         end_ball = end_rec.ball
-        if end_ball is None:
+        if start_px is None or end_ball is None:
             return None
 
         end_px = end_ball.center_px
@@ -481,8 +482,8 @@ class PassDetector:
         self,
         rec: FrameTrackingRecord,
         player_id: int,
-    ) -> Tuple[Optional[Tuple[float, float]], Tuple[float, float]]:
-        """Return (metric_pos_or_None, pixel_pos) preferring ball position if present."""
+    ) -> Tuple[Optional[Tuple[float, float]], Optional[Tuple[float, float]]]:
+        """Return (metric_pos_or_None, pixel_pos_or_None) preferring ball position if present."""
         if rec.ball is not None:
             px_pos = rec.ball.center_px
             m_pos = (
@@ -502,7 +503,7 @@ class PassDetector:
             )
             return m_pos, px_pos
 
-        return None, (0.0, 0.0)
+        return None, None
 
     def _analyze_ball_flight(
         self,

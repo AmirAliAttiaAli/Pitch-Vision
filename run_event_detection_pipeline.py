@@ -13,7 +13,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import time
+from dataclasses import asdict
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
@@ -97,16 +99,18 @@ def extract_tracking_from_video(
             H = np.asarray(v["H"], dtype=np.float64)
             if H.shape != (3, 3) or not np.isfinite(H).all() or np.linalg.matrix_rank(H) < 3:
                 raise ValueError(f"Invalid 3x3 homography at frame {k}")
+            raw_conf = v.get("calibration_confidence")
             homographies[int(k)] = (
                 H,
-                float(v.get("calibration_confidence", 0.8)),
+                float(0.8 if raw_conf is None else raw_conf),
             )
 
     cap = cv2.VideoCapture(str(video_path))
     if not cap.isOpened():
         raise FileNotFoundError(f"Could not open video: {video_path}")
 
-    fps = float(cap.get(cv2.CAP_PROP_FPS) or 25.0)
+    raw_fps = float(cap.get(cv2.CAP_PROP_FPS))
+    fps = raw_fps if (math.isfinite(raw_fps) and raw_fps > 0) else 25.0
     total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
 
     detector = FootballDetector(model_path=str(MODEL_PATH))
@@ -231,7 +235,7 @@ def run_member4_analytics(
     save_events_json(offside_events, output_dir / "offside_events.json")
 
     rec_by_frame = {r.frame_id: r for r in records}
-    for ev in offside_events[:plot_offside_limit]:
+    for ev in offside_events[: max(0, plot_offside_limit)]:
         if ev.frame_id in rec_by_frame:
             offside_estimator.plot_offside_diagram(
                 rec_by_frame[ev.frame_id],
@@ -256,6 +260,7 @@ def run_member4_analytics(
 
     # 5. Optional ground-truth evaluation (Precision / Recall / F1)
     eval_summary = None
+    offside_eval_summary = None
     if ground_truth_passes is not None or ground_truth_offside is not None:
         pass_eval = None
         if ground_truth_passes is not None:
@@ -270,6 +275,9 @@ def run_member4_analytics(
         md = format_evaluation_markdown(pass_eval, offside_eval)
         (output_dir / "evaluation_report.md").write_text(md, encoding="utf-8")
         eval_summary = pass_eval["overall"] if pass_eval is not None else None
+        offside_eval_summary = (
+            asdict(offside_eval.decisive_metrics) if offside_eval is not None else None
+        )
 
     summary = {
         "frames_processed": len(records),
@@ -286,6 +294,7 @@ def run_member4_analytics(
         },
         "annotated_video": annotated_video_out,
         "evaluation_overall": eval_summary,
+        "offside_evaluation_decisive": offside_eval_summary,
         "temporal_scorer": "trained_model" if scorer.model is not None else "kinematic_heuristic",
         "attacking_direction_by_team": directions,
     }
