@@ -23,25 +23,15 @@ class PossessionTracker:
     def __init__(
         self,
         dist_threshold: float = POSSESSION_DIST_THRESHOLD,
-        confirm_frames: int = 5,
-        switch_frames: int = 4,
-        release_frames: int = 5,
+        confirm_frames: int = 2,
+        switch_frames: int = 2,
+        release_frames: int = 3,
         keep_ratio: float = 0.80
     ):
         self.dist_threshold = dist_threshold
-
-        # Consecutive frames required before assigning a new possessor.
         self.confirm_frames = confirm_frames
-
-        # Consecutive frames required before switching from the
-        # current possessor to another player.
         self.switch_frames = switch_frames
-
-        # Consecutive frames without a valid possessor before releasing.
         self.release_frames = release_frames
-
-        # If the new player is only slightly closer, keep the current
-        # possessor to avoid A-B-A-B flickering.
         self.keep_ratio = keep_ratio
 
         self.current_player_id: Optional[int] = None
@@ -72,7 +62,6 @@ class PossessionTracker:
     ):
         """Classify the player's team using the existing TeamClusterer."""
         torso_crop = clusterer.crop_torso(frame, player.bbox)
-
         return clusterer.predict_team(
             torso_crop,
             track_id=player.id
@@ -87,7 +76,6 @@ class PossessionTracker:
         team_color: Tuple[int, int, int],
         clusterer: TeamClusterer
     ) -> PossessionInfo:
-
         if (
             hasattr(clusterer, "team_names")
             and 0 <= team_id < len(clusterer.team_names)
@@ -117,51 +105,26 @@ class PossessionTracker:
         frame_state: FrameState,
         clusterer: TeamClusterer
     ) -> Optional[PossessionInfo]:
-
         """
-        Stable possession tracking.
-
-        The closest valid player is only a candidate first.
-        Possession is confirmed after several consecutive frames.
-
-        When possession already exists:
-        - keep it if the current player remains a valid candidate;
-        - do not switch because of a tiny distance difference;
-        - switch only after the new player remains the best candidate
-          for switch_frames consecutive processed frames.
-
-        Referees (team_id == -1) are always excluded.
+        Stable possession tracking excluding YOLO referees (frame_state.referees)
+        and color-rejected referees (team_id == -1).
         """
-
-        # ---------------------------------------------------------
-        # 1. No ball / no players
-        # ---------------------------------------------------------
-        if (
-            frame_state.ball is None
-            or len(frame_state.players) == 0
-        ):
+        if frame_state.ball is None or len(frame_state.players) == 0:
             self.lost_frames += 1
-
             if self.lost_frames >= self.release_frames:
                 self.reset()
-
             return None
 
-        # ---------------------------------------------------------
-        # 2. Build valid possession candidates
-        # ---------------------------------------------------------
         bx, by = frame_state.ball.bbox.center
         candidates = []
 
         for player_id, player in frame_state.players.items():
+            px_foot, py_foot = player.bbox.bottom_center
+            px_body, py_body = player.bbox.center
 
-            # Use feet/bottom-center for field proximity.
-            px, py = player.bbox.bottom_center
-
-            distance = math.hypot(
-                bx - px,
-                by - py
-            )
+            dist_foot = math.hypot(bx - px_foot, by - py_foot)
+            dist_body = math.hypot(bx - px_body, by - py_body)
+            distance = min(dist_foot, dist_body)
 
             if distance > self.dist_threshold:
                 continue
@@ -172,7 +135,6 @@ class PossessionTracker:
                 clusterer
             )
 
-            # Referee / rejected classification.
             if team_id == -1:
                 continue
 
@@ -184,52 +146,32 @@ class PossessionTracker:
                 "team_color": team_color
             })
 
-        # ---------------------------------------------------------
-        # 3. No valid player close enough
-        # ---------------------------------------------------------
         if not candidates:
             self.lost_frames += 1
-
             if self.lost_frames >= self.release_frames:
                 self.reset()
-
             return None
 
         self.lost_frames = 0
 
-        # Nearest valid player first.
         candidates.sort(key=lambda x: x["distance"])
         best = candidates[0]
-
         best_player = best["player"]
         best_player_id = best_player.id
         best_team_id = best["team_id"]
 
-        # ---------------------------------------------------------
-        # 4. Existing possession
-        # ---------------------------------------------------------
         if self.current_player_id is not None:
-
             current_candidate = next(
-                (
-                    c for c in candidates
-                    if c["player"].id == self.current_player_id
-                ),
+                (c for c in candidates if c["player"].id == self.current_player_id),
                 None
             )
 
-            # Current possessor is still close enough.
             if current_candidate is not None:
-
-                # If another player is only slightly closer,
-                # retain current possession.
                 if (
                     best_player_id != self.current_player_id
-                    and best["distance"]
-                    >= current_candidate["distance"] * self.keep_ratio
+                    and best["distance"] >= current_candidate["distance"] * self.keep_ratio
                 ):
                     self._clear_candidate()
-
                     return self._create_possession_info(
                         current_candidate["player"],
                         current_candidate["distance"],
@@ -239,11 +181,8 @@ class PossessionTracker:
                         clusterer
                     )
 
-                # Current player remains the best candidate.
                 if best_player_id == self.current_player_id:
-
                     self._clear_candidate()
-
                     return self._create_possession_info(
                         best_player,
                         best["distance"],
@@ -253,10 +192,6 @@ class PossessionTracker:
                         clusterer
                     )
 
-            # -----------------------------------------------------
-            # Current possessor is no longer the valid best holder.
-            # Start / continue switch confirmation.
-            # -----------------------------------------------------
             if self.candidate_player_id == best_player_id:
                 self.candidate_frames += 1
             else:
@@ -264,13 +199,10 @@ class PossessionTracker:
                 self.candidate_team_id = best_team_id
                 self.candidate_frames = 1
 
-            # Confirm the new possessor.
             if self.candidate_frames >= self.switch_frames:
-
                 self.current_player_id = best_player_id
                 self.current_team_id = best_team_id
                 self._clear_candidate()
-
                 return self._create_possession_info(
                     best_player,
                     best["distance"],
@@ -280,10 +212,7 @@ class PossessionTracker:
                     clusterer
                 )
 
-            # During the transition, keep the old possessor if
-            # they are still inside the valid distance.
             if current_candidate is not None:
-
                 return self._create_possession_info(
                     current_candidate["player"],
                     current_candidate["distance"],
@@ -293,12 +222,8 @@ class PossessionTracker:
                     clusterer
                 )
 
-            # Old player is gone and the new player is not confirmed yet.
             return None
 
-        # ---------------------------------------------------------
-        # 5. No current possession
-        # ---------------------------------------------------------
         if self.candidate_player_id == best_player_id:
             self.candidate_frames += 1
         else:
@@ -306,13 +231,10 @@ class PossessionTracker:
             self.candidate_team_id = best_team_id
             self.candidate_frames = 1
 
-        # Confirm first possession.
         if self.candidate_frames >= self.confirm_frames:
-
             self.current_player_id = best_player_id
             self.current_team_id = best_team_id
             self._clear_candidate()
-
             return self._create_possession_info(
                 best_player,
                 best["distance"],
