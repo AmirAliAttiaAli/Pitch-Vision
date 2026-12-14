@@ -1,0 +1,1 @@
+"""FootballIQ source package."""
