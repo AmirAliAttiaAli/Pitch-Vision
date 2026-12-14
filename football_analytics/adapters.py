@@ -57,11 +57,19 @@ def _project_point_homography(
 
 
 def _infer_role(obj: Any, team_id: int) -> str:
-    cls_name = str(getattr(obj, "class_name", "")).lower()
+    cls_name = str(getattr(obj, "class_name", "")).strip().lower()
     cls_id = getattr(obj, "class_id", None)
-    if "ref" in cls_name or cls_id == 2:
+    # Trust explicit model class names before numeric IDs because different
+    # YOLO checkpoints use different class index orderings.
+    if "ref" in cls_name:
         return "referee"
-    if "goalkeeper" in cls_name or cls_id == 3:
+    if "goalkeeper" in cls_name or cls_name == "gk":
+        return "goalkeeper"
+    if "player" in cls_name:
+        return "player"
+    if cls_id == 2:
+        return "referee"
+    if cls_id == 3:
         return "goalkeeper"
     return "player"
 
@@ -117,9 +125,11 @@ def frame_state_to_tracking_record(
             team_id = int(pred_team)
 
         role = _infer_role(obj, team_id)
+        if role == "referee":
+            team_id = -1
         # A fitted clusterer explicitly rejects referee-like shirts with -1;
         # an unfitted/missing clusterer only means the team is unknown.
-        if team_id == -1 and frame is not None and clusterer is not None and getattr(clusterer, "is_fitted", False) and role != "goalkeeper":
+        elif team_id == -1 and frame is not None and clusterer is not None and getattr(clusterer, "is_fitted", False) and role != "goalkeeper":
             role = "referee"
 
         if pitch_coords_by_track and track_id in pitch_coords_by_track:

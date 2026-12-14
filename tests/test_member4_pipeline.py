@@ -789,6 +789,87 @@ class TestMember4ReviewRegressions(unittest.TestCase):
         self.assertIsNone(rec.ball.pitch_x)
         self.assertEqual(rec.players[99].role, "referee")
 
+    def test_adapter_trusts_class_name_over_numeric_id_for_checkpoint_mapping(self):
+        from types import SimpleNamespace
+        bbox = SimpleNamespace(x1=10, y1=20, x2=30, y2=80, center=(20, 50), bottom_center=(20, 80))
+        # Matches Model/football_detector_best.pt: {0: ball, 1: goalkeeper, 2: player, 3: referee}
+        fs = SimpleNamespace(
+            frame_index=1,
+            players={
+                1: SimpleNamespace(id=1, class_id=1, class_name="goalkeeper", confidence=0.9, bbox=bbox),
+                2: SimpleNamespace(id=2, class_id=2, class_name="player", confidence=0.9, bbox=bbox),
+                3: SimpleNamespace(id=3, class_id=3, class_name="referee", confidence=0.9, bbox=bbox),
+            },
+            referees={},
+            ball=None,
+        )
+        class FittedClusterer:
+            is_fitted = True
+            def crop_torso(self, frame, bbox): return frame
+            def predict_team(self, crop, track_id=None): return (0, 0.9, (255, 0, 0))
+        rec = frame_state_to_tracking_record(
+            frame=np.zeros((100, 100, 3), dtype=np.uint8),
+            frame_state=fs,
+            clusterer=FittedClusterer(),
+        )
+        self.assertEqual(rec.players[1].role, "goalkeeper")
+        self.assertEqual(rec.players[2].role, "player")
+        self.assertEqual(rec.players[2].team_id, 0)
+        self.assertEqual(rec.players[3].role, "referee")
+        self.assertEqual(rec.players[3].team_id, -1)
+
+    def test_pixel_mode_rejects_teleport_speed_false_positives(self):
+        def _px_frame(fid, t, bx, poss_pid, poss_team):
+            return FrameTrackingRecord(
+                match_id="px_teleport", frame_id=fid, timestamp=t, fps=30.0,
+                frame_width=1024, frame_height=576,
+                players={
+                    1: PlayerTrackState(track_id=1, team_id=0, foot_px=(200.0, 300.0)),
+                    2: PlayerTrackState(track_id=2, team_id=0, foot_px=(650.0, 300.0)),
+                },
+                ball=BallTrackState(center_px=(bx, 300.0)),
+                possession=PossessionSnapshot(
+                    player_id=poss_pid, team_id=poss_team,
+                    team_name="Team A", distance_px=10.0, confidence=0.9,
+                ) if poss_pid is not None else None,
+            )
+        # 450 px jump in 0.10s (4500 px/s) -> must be rejected
+        recs = [
+            _px_frame(0, 0.00, 200.0, 1, 0),
+            _px_frame(1, 0.033, 200.0, 1, 0),
+            _px_frame(2, 0.067, 420.0, None, -1),
+            _px_frame(3, 0.10, 650.0, 2, 0),
+        ]
+        self.assertEqual(PassDetector().detect_passes(recs), [])
+
+    def test_pytorch_tcn_and_bilstm_train_save_load_smoke(self):
+        from football_analytics.passing.temporal_model import TORCH_AVAILABLE
+        if not TORCH_AVAILABLE:
+            self.skipTest("PyTorch required for TCN/BiLSTM train-save-load smoke test")
+        from football_analytics.passing.train_temporal_model import train_model
+
+        rng = np.random.default_rng(7)
+        X_train = rng.normal(0.0, 1.0, size=(12, 32, 10)).astype(np.float32)
+        y_train = np.array([0, 1] * 6, dtype=np.int64)
+        X_val = rng.normal(0.0, 1.0, size=(6, 32, 10)).astype(np.float32)
+        y_val = np.array([0, 1] * 3, dtype=np.int64)
+        records = _build_synthetic_match_sequence(fps=25.0)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            for arch in ("tcn", "bilstm"):
+                out_dir = Path(tmp) / arch
+                report = train_model(
+                    X_train, y_train, X_val, y_val,
+                    arch=arch, epochs=2, batch_size=4, output_dir=out_dir,
+                )
+                ckpt = Path(report["checkpoint"])
+                self.assertTrue(ckpt.is_file())
+                scorer = TemporalPassScorer(arch=arch, checkpoint_path=ckpt)
+                self.assertIsNotNone(scorer.model)
+                score = scorer.score_window(records, 10, 25, sender_id=10, receiver_id=8)
+                self.assertGreaterEqual(score, 0.0)
+                self.assertLessEqual(score, 1.0)
+
 
 if __name__ == "__main__":
     unittest.main()
