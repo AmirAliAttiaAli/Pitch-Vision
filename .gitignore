@@ -218,3 +218,9 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Next.js / Vercel
+node_modules/
+.next/
+.vercel/
+.env*.local

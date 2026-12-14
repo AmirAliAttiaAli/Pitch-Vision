@@ -1,0 +1,11 @@
+.venv/
+Model/
+Test Data/
+tests/
+outputs/
+*.mp4
+*.pt
+*.ipynb
+__pycache__/
+*.pyc
+.pytest_cache/
