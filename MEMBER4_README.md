@@ -36,16 +36,18 @@ The project PDF additionally assigns formation recognition, heatmaps and selecte
 - Clamp metric Law 11 offside lines to the halfway line so own-half attackers never receive contradictory positive margins, preserve metric coordinate mode when fewer than two defenders are visible, align metric `margin_px` sign with attacking direction, and skip uncalibrated entities in metric offside diagrams.
 - Sanitize non-finite pre-mapped pitch coordinates in the adapter, avoid overwriting player roles on unknown-team (`-1`) possession snapshots, guard nullable JSON fields in temporal dataset construction, load PyTorch checkpoints with `weights_only=True`, normalize offside evaluation decision casing, and include outcome breakdowns in Markdown reports.
 - Harden FPS metadata parsing, dynamic offside badge sizing, pixel-fallback pass arrow endpoints, and zero-frame mismatch checks in the video overlay renderer and CLI runner.
+- Fix real-checkpoint role mapping (`adapters.py` now trusts YOLO `class_name` before numeric `class_id` and forces `team_id = -1` for referees, matching `Model/football_detector_best.pt`'s `{0: ball, 1: goalkeeper, 2: player, 3: referee}` ordering).
+- Add hard broadcast scene-cut detection (`scene_cut=True` + possession reset), temporal-continuity untracked ball recovery when ByteTrack drops fast-moving balls, and a pixel-mode speed cap (`max_pass_speed_px_per_sec`) to reject false-positive ball teleports.
 
 The offside geometry follows the positional conditions in [IFAB Law 11](https://www.theifab.com/laws/latest/offside/). It does not implement every offence/restart exception and uses footpoints rather than all eligible body parts. Its labels describe experimental position estimates, not official refereeing decisions.
 
 ## Verification performed
 
 - All 16 Member 4 Python files compile cleanly (`py_compile`).
-- In the `ml` Conda environment (Python 3.12 with NumPy and Matplotlib): 35 tests discovered — 34 passed, 0 failed, 1 skipped (`test_video_overlay`, requiring OpenCV).
-- In the default Python 3.13 interpreter (stdlib only): 10 dependency-free contract/evaluation/Metrica tests passed; 25 NumPy/OpenCV tests were cleanly skipped.
+- Full test suite in Python 3.13 `.venv` (NumPy, Matplotlib, OpenCV, PyTorch, Ultralytics, scikit-learn, lap 0.5.12, imageio): **38 tests discovered — 38 passed, 0 failed, 0 skipped** (including OpenCV video overlay rendering and PyTorch TCN/BiLSTM train-save-load smoke checks).
+- End-to-end real football video run on `Test Data/team_detection_output_1.mp4` (`--process-step 1 --render-video`, 632 frames): GMM team clustering fitted, 2 hard scene cuts detected (frames 415 and 496), 298 ball detections recovered, 5,327 player / 346 referee / 34 goalkeeper detections classified with correct roles, 2 pixel-mode pass candidates detected, passing network PNG and H.264 overlay MP4 rendered cleanly.
+- Note: `Test Data/team_detection_output_1.mp4` is an already-annotated multi-clip compilation with baked-in boxes and ad-board glare; precision/recall validation on clean raw broadcast footage with human ground-truth labels and real Member 3 homography calibration remains a team-level next step.
 - Changed paths are restricted to Member 4 files; teammate source files remain unchanged.
-- Real video inference (`cv2`/`ultralytics`/`torch`), video overlay rendering (`cv2`), and PyTorch temporal model training remain to be executed in an environment with OpenCV, PyTorch, and Ultralytics installed.
 
 ## Run checks
 

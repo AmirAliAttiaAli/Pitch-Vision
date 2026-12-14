@@ -42,6 +42,7 @@ class PassDetectorConfig:
     min_pass_distance_m: float = 2.5
     min_pass_distance_px: float = 45.0
     max_pass_speed_mps: float = 42.0  # ~150 km/h upper physical bound
+    max_pass_speed_px_per_sec: float = 1600.0  # reject false-positive ball teleports in pixel mode
 
     # Length classification thresholds (meters / pixel fallback)
     short_pass_max_m: float = 15.0
@@ -247,7 +248,9 @@ class PassDetector:
             else None
         )
 
-        # Reject tiny jitters / immediate handoffs / ID-switch artifacts
+        speed_px = dist_px / duration
+
+        # Reject tiny jitters / immediate handoffs / ID-switch or ball-teleport artifacts
         if use_metric:
             assert dist_m is not None
             if dist_m < cfg.min_pass_distance_m:
@@ -256,11 +259,12 @@ class PassDetector:
             if speed_mps > cfg.max_pass_speed_mps:
                 return None
         else:
-            if dist_px < cfg.min_pass_distance_px:
+            max_px_speed = cfg.max_pass_speed_px_per_sec
+            if start_rec.frame_width:
+                max_px_speed = max(max_px_speed, 1.5 * float(start_rec.frame_width))
+            if dist_px < cfg.min_pass_distance_px or speed_px > max_px_speed:
                 return None
             speed_mps = None
-
-        speed_px = dist_px / duration
 
         # Check ball visibility & trajectory straightness during flight
         ball_vis_ratio, trajectory_linearity = self._analyze_ball_flight(
@@ -402,7 +406,10 @@ class PassDetector:
             if dist_m is None or dist_m < cfg.min_pass_distance_m or (speed_mps or 0.0) < cfg.incomplete_min_speed_mps or (speed_mps or 0.0) > cfg.max_pass_speed_mps:
                 return None
         else:
-            if dist_px < cfg.min_pass_distance_px or speed_px < cfg.incomplete_min_speed_px_per_sec:
+            max_px_speed = cfg.max_pass_speed_px_per_sec
+            if start_rec.frame_width:
+                max_px_speed = max(max_px_speed, 1.5 * float(start_rec.frame_width))
+            if dist_px < cfg.min_pass_distance_px or speed_px < cfg.incomplete_min_speed_px_per_sec or speed_px > max_px_speed:
                 return None
 
         start_pos = start_m if use_metric else start_px

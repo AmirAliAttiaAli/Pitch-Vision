@@ -114,6 +114,7 @@ def extract_tracking_from_video(
     total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
 
     detector = FootballDetector(model_path=str(MODEL_PATH))
+    ball_detector = FootballDetector(model_path=str(MODEL_PATH))
     clusterer = TeamClusterer(n_teams=2)
     frame_classifier = _FrameTeamClassifier(clusterer)
     possession_tracker = PossessionTracker(dist_threshold=d_thresh)
@@ -146,6 +147,10 @@ def extract_tracking_from_video(
     records: List[FrameTrackingRecord] = []
     frame_idx = 0
     t0 = time.time()
+    prev_thumb: Optional[np.ndarray] = None
+    pending_scene_cut = False
+    last_ball_center: Optional[Tuple[float, float]] = None
+    last_ball_frame: Optional[int] = None
 
     try:
         while cap.isOpened():
@@ -155,8 +160,44 @@ def extract_tracking_from_video(
             if max_frames is not None and frame_idx >= max_frames:
                 break
 
+            # Lightweight hard broadcast camera-cut detection across every read frame
+            thumb = cv2.resize(frame, (160, 90)).astype(np.float32)
+            if prev_thumb is not None:
+                mad = float(np.mean(np.abs(thumb - prev_thumb)))
+                if mad > 35.0:
+                    pending_scene_cut = True
+            prev_thumb = thumb
+
             if frame_idx % max(1, process_step) == 0:
+                is_scene_cut = pending_scene_cut
+                pending_scene_cut = False
+                if is_scene_cut:
+                    possession_tracker.reset()
+                    last_ball_center = None
+                    last_ball_frame = None
+
                 state = detector.process_frame(frame, frame_index=frame_idx, use_tracking=True)
+                # ByteTrack drops fast-moving tiny balls when IoU=0; recover ball
+                # with a separate untracked pass plus temporal-continuity gating.
+                if state.ball is None:
+                    ball_state = ball_detector.process_frame(frame, frame_index=frame_idx, use_tracking=False)
+                    cand = ball_state.ball
+                    if cand is not None:
+                        cx, cy = float(cand.bbox.center[0]), float(cand.bbox.center[1])
+                        accept = cand.confidence >= 0.45
+                        if not accept and last_ball_center is not None and last_ball_frame is not None:
+                            dt_b = max((frame_idx - last_ball_frame) / fps, 1.0 / fps)
+                            jump_speed = math.hypot(cx - last_ball_center[0], cy - last_ball_center[1]) / dt_b
+                            accept = jump_speed <= max(1400.0, 1.4 * float(frame.shape[1])) and cand.confidence >= 0.25
+                        elif not accept and last_ball_center is None:
+                            accept = cand.confidence >= 0.35
+                        if accept:
+                            state.ball = cand
+
+                if state.ball is not None:
+                    last_ball_center = (float(state.ball.bbox.center[0]), float(state.ball.bbox.center[1]))
+                    last_ball_frame = frame_idx
+
                 frame_classifier.predictions.clear()
                 poss_info = possession_tracker.get_possession(frame, state, frame_classifier)
 
@@ -171,6 +212,7 @@ def extract_tracking_from_video(
                     fps=fps,
                     homography=H,
                     calibration_confidence=cal_conf,
+                    scene_cut=is_scene_cut,
                 )
                 records.append(rec)
 
