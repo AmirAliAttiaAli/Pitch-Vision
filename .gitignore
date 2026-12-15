@@ -231,6 +231,8 @@ predictive_models/**/*.pth
 predictive_models/**/*.onnx
 predictive_models/**/*.parquet
 predictive_models/**/*.csv
+Model/football_pitch_detection.pt
+outputs/
 
 # Local analytics outputs
 /artifacts/xg/

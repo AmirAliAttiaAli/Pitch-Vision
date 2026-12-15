@@ -1,0 +1,16 @@
+# Tuned BoT-SORT config for broadcast football with frame stepping (process_step >= 1)
+tracker_type: botsort
+track_high_thresh: 0.30
+track_low_thresh: 0.10
+new_track_thresh: 0.35
+track_buffer: 45
+match_thresh: 0.95
+fuse_score: True
+
+# Global motion compensation for camera pans
+gmc_method: sparseOptFlow
+
+proximity_thresh: 0.5
+appearance_thresh: 0.8
+with_reid: False
+model: auto
