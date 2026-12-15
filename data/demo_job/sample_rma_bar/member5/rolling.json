@@ -1,0 +1,1 @@
+{"columns": ["team_id", "metric", "phase", "numerator", "denominator", "value", "observations", "covered_s", "coverage_pct", "span_s", "period", "start_s", "end_s", "window_s", "period_start_s", "step_s", "source", "match_id", "clock"], "records": []}

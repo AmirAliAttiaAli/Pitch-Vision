@@ -16,8 +16,8 @@ GOALKEEPER_CONF = 0.35
 ROOT_DIR = Path(__file__).resolve().parent.parent
 
 # Model weights
-MODEL_BEST_PATH = ROOT_DIR / "Model" / "football_detector_best.pt"
-MODEL_FALLBACK_PATH = ROOT_DIR / "Model" / "best.pt"
+MODEL_BEST_PATH = ROOT_DIR / "Model" / "best.pt"
+MODEL_FALLBACK_PATH = ROOT_DIR / "Model" / "football_detector_best.pt"
 MODEL_PATH = MODEL_BEST_PATH if MODEL_BEST_PATH.exists() else MODEL_FALLBACK_PATH
 
 # Test Data Directory

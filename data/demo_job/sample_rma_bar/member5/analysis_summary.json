@@ -1,0 +1,77 @@
+{
+  "schema_version": 1,
+  "source": "footballiq_video",
+  "match_id": "20261215_135305_783840",
+  "scope": "clip",
+  "period_bounds": {
+    "1": [
+      0,
+      3.0
+    ]
+  },
+  "capabilities": [],
+  "notes": [
+    "This excerpt is a pipeline smoke test. Pass candidates and team labels come from the upstream detector.",
+    "The passing network uses tracker IDs and heuristic outcomes. It has no independent labels for this clip.",
+    "Pitch control requires confirmed full-pitch visibility and enough players on both teams.",
+    "PPDA requires a complete feed of passes and defensive actions in the observed periods.",
+    "xG requires a shot feed with pitch coordinates and the saved model.",
+    "xT requires a movement-event feed with pitch start and end coordinates and the saved model."
+  ],
+  "available_metrics": [
+    "attacking_third_possession_pct",
+    "attacking_third_seconds",
+    "centroid_x_m",
+    "centroid_y_m",
+    "depth_m",
+    "event_feed_observations",
+    "mean_pair_distance_m",
+    "occupied_area_m2",
+    "pass_candidates",
+    "player_coverage_pct",
+    "possession_seconds",
+    "pressure_episodes",
+    "pressure_recovery_pct",
+    "stretch_index_m",
+    "tracking_seconds",
+    "width_m"
+  ],
+  "output_rows": {
+    "tracking": 681,
+    "defensive_shape_frames": 60,
+    "spatial_occupancy": 17,
+    "pressure_episodes": 1,
+    "events": 1
+  },
+  "tables": {
+    "tracking": "tracking.json",
+    "defensive_shape_frames": "defensive_shape_frames.json",
+    "spatial_occupancy": "spatial_occupancy.json",
+    "pressure_episodes": "pressure_episodes.json",
+    "events": "events.json",
+    "observations": "observations.json",
+    "match": "match.json",
+    "periods": "periods.json",
+    "intervals": "intervals.json",
+    "rolling": "rolling.json",
+    "possession_phases": "possession_phases.json"
+  },
+  "report_available": true,
+  "upstream": {
+    "source_fps": 30.0,
+    "first_source_frame": 0,
+    "last_source_frame": 87,
+    "sampled_frames": 30,
+    "duration_s": 3.0,
+    "frames_with_metric_players": 30,
+    "frames_with_metric_ball": 30,
+    "frames_with_possession_label": 24,
+    "detection_rows_by_role": {
+      "player": 603,
+      "referee": 48
+    },
+    "pass_candidates_by_outcome": {
+      "completed": 1
+    }
+  }
+}

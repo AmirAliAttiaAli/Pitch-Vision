@@ -1,0 +1,40 @@
+[
+  {
+    "event_id": "20261215_135305_783840_pass_0001",
+    "match_id": "20261215_135305_783840",
+    "event_type": "pass",
+    "start_frame": 45,
+    "end_frame": 54,
+    "start_time": 1.5,
+    "end_time": 1.8,
+    "actor_track_id": 9,
+    "receiver_track_id": 16,
+    "team_id": 1,
+    "receiver_team_id": 1,
+    "outcome": "completed",
+    "pass_length_class": "short",
+    "is_progressive": false,
+    "distance_m": 7.25,
+    "distance_px": 74.03,
+    "ball_speed_mps": 24.17,
+    "ball_speed_px_per_sec": 246.76,
+    "start_pos": [
+      38.5,
+      31.13
+    ],
+    "end_pos": [
+      41.72,
+      37.63
+    ],
+    "coordinate_mode": "metric_pitch",
+    "confidence": 0.918,
+    "temporal_model_score": 0.99,
+    "uncertainty_flags": [
+      "contested_reception"
+    ],
+    "participants": [
+      9,
+      16
+    ]
+  }
+]

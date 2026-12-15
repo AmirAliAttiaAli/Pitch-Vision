@@ -1,0 +1,182 @@
+{
+  "job_id": "sample_rma_bar",
+  "created_at": "2026-12-15T13:57:03",
+  "video_name": "Sample Match \u2014 Real Madrid vs Barcelona",
+  "fps": 30.0,
+  "width": 1280,
+  "height": 720,
+  "total_frames": 90,
+  "processed_frames": 30,
+  "process_step": 3,
+  "clip_duration_s": 3.0,
+  "runtime_s": 238.09,
+  "teams": {
+    "team_a": {
+      "name": "Team A",
+      "bgr": [
+        201,
+        226,
+        218
+      ],
+      "possession_s": 0.5,
+      "possession_pct": 20.8
+    },
+    "team_b": {
+      "name": "Team B",
+      "bgr": [
+        88,
+        84,
+        99
+      ],
+      "possession_s": 1.9,
+      "possession_pct": 79.2
+    },
+    "uncontrolled_s": 0.6
+  },
+  "cv_quality": {
+    "ball_coverage_pct": 100.0,
+    "calibration_coverage_pct": 100.0,
+    "calibrated_observations": 603,
+    "formations_detected": 2
+  },
+  "formations": [
+    {
+      "team_id": 0,
+      "window_start_frame": 0,
+      "window_end_frame": 149,
+      "formation": "6-7",
+      "line_counts": [
+        6,
+        7
+      ],
+      "player_count": 13,
+      "goalkeeper_count": 0,
+      "player_coverage": 1.0,
+      "mean_calibration_confidence": 0.46060765397249576,
+      "line_order": "low_to_high_pitch_x",
+      "lines": [
+        {
+          "role": "line_1",
+          "player_count": 6,
+          "center_pitch_x": 40.65757507581845,
+          "center_pitch_y": 34.51447745471314
+        },
+        {
+          "role": "line_2",
+          "player_count": 7,
+          "center_pitch_x": 57.03028084444116,
+          "center_pitch_y": 35.74442296709877
+        }
+      ]
+    },
+    {
+      "team_id": 1,
+      "window_start_frame": 0,
+      "window_end_frame": 149,
+      "formation": "7-5",
+      "line_counts": [
+        7,
+        5
+      ],
+      "player_count": 12,
+      "goalkeeper_count": 0,
+      "player_coverage": 1.0,
+      "mean_calibration_confidence": 0.4700949717396457,
+      "line_order": "low_to_high_pitch_x",
+      "lines": [
+        {
+          "role": "line_1",
+          "player_count": 7,
+          "center_pitch_x": 34.6681539780647,
+          "center_pitch_y": 32.705687447589035
+        },
+        {
+          "role": "line_2",
+          "player_count": 5,
+          "center_pitch_x": 52.97954567269087,
+          "center_pitch_y": 34.675885080180805
+        }
+      ]
+    }
+  ],
+  "member4_summary": {
+    "frames_processed": 30,
+    "passes_detected": 1,
+    "completed_passes": 1,
+    "interceptions": 0,
+    "incomplete_passes": 0,
+    "progressive_passes": 0,
+    "offside_checks": 1,
+    "offside_decisions": {
+      "offside": 0,
+      "onside": 0,
+      "ambiguous_uncertain": 1
+    },
+    "annotated_video": null,
+    "evaluation_overall": null,
+    "offside_evaluation_decisive": null,
+    "temporal_scorer": "kinematic_heuristic",
+    "attacking_direction_by_team": {
+      "0": 1,
+      "1": -1
+    }
+  },
+  "member5_summary": {
+    "report_available": true,
+    "diagnostics": {
+      "schema_version": 1,
+      "source": "footballiq_video",
+      "match_id": "20261215_135305_783840",
+      "scope": "clip",
+      "period_bounds": {
+        "1": [
+          0,
+          3.0
+        ]
+      },
+      "capabilities": [],
+      "notes": [
+        "This excerpt is a pipeline smoke test. Pass candidates and team labels come from the upstream detector.",
+        "The passing network uses tracker IDs and heuristic outcomes. It has no independent labels for this clip.",
+        "Pitch control requires confirmed full-pitch visibility and enough players on both teams.",
+        "PPDA requires a complete feed of passes and defensive actions in the observed periods.",
+        "xG requires a shot feed with pitch coordinates and the saved model.",
+        "xT requires a movement-event feed with pitch start and end coordinates and the saved model."
+      ],
+      "available_metrics": [
+        "attacking_third_possession_pct",
+        "attacking_third_seconds",
+        "centroid_x_m",
+        "centroid_y_m",
+        "depth_m",
+        "event_feed_observations",
+        "mean_pair_distance_m",
+        "occupied_area_m2",
+        "pass_candidates",
+        "player_coverage_pct",
+        "possession_seconds",
+        "pressure_episodes",
+        "pressure_recovery_pct",
+        "stretch_index_m",
+        "tracking_seconds",
+        "width_m"
+      ],
+      "output_rows": {
+        "tracking": 681,
+        "defensive_shape_frames": 60,
+        "spatial_occupancy": 17,
+        "pressure_episodes": 1,
+        "events": 1
+      }
+    },
+    "tactical_report_md": "# Tactical clip report \u00b7 20261215\\_135305\\_783840\n\nSource footballiq\\_video.\n\n## Team A\n\n### Defensive shape\n\n- Stretch index was 12.10 m (96.7% of match or window time covered).\n- Team width was 32.45 m (96.7% of match or window time covered).\n\n### Pressing\n\n- Detected pressure episodes was 1 (96.7% of match or window time covered).\n- Recovery share of observed pressure outcomes was 100.00% (1 qualifying observations). *(Limited evidence)*\n\n### Territory\n\n- Share of observed possession in the attacking third was 0.00% (16.7% of match or window time covered). *(Limited evidence)*\n\n**Sections without supported statements**\n\nChance creation and progression, Half-by-half comparison, Possession phases, Changes within a half, Team context.\n\n## Team B\n\n### Defensive shape\n\n- Stretch index was 14.42 m (96.7% of match or window time covered).\n- Team width was 44.56 m (96.7% of match or window time covered).\n\n### Territory\n\n- Share of observed possession in the attacking third was 50.00% (60.0% of match or window time covered).\n\n### Team context\n\n- The most frequent supplied completed-pass link was 9 to 16 (1 pass).\n- The event detector supplied 1 pass candidate. *(Limited evidence)*\n\n**Sections without supported statements**\n\nPressing, Chance creation and progression, Half-by-half comparison, Possession phases, Changes within a half.\n\n## Reading the report\n\n- Evidence labels use sample-size and coverage rules. Change thresholds flag descriptive differences.\n- Lower PPDA means fewer opposition passes per defensive action in the configured pressing zone.\n- Non-penalty xG measures shot quality. Net xT sums the change in threat for successful, scored moves.\n- Attempted moves include actions excluded by the xT scoring rules. Half totals include stoppage time.\n- This excerpt is a pipeline smoke test. Pass candidates and team labels come from the upstream detector.\n- The passing network uses tracker IDs and heuristic outcomes. It has no independent labels for this clip.\n- Pitch control requires confirmed full-pitch visibility and enough players on both teams.\n- PPDA requires a complete feed of passes and defensive actions in the observed periods.\n- xG requires a shot feed with pitch coordinates and the saved model.\n- xT requires a movement-event feed with pitch start and end coordinates and the saved model.\n"
+  },
+  "artifacts": {
+    "annotated_video": "annotated.mp4",
+    "heatmap_png": "heatmap.png",
+    "spatial_jsonl": "spatial_records.jsonl",
+    "spatial_summary": "spatial_summary.json",
+    "member4_dir": "member4",
+    "member5_dir": "member5"
+  }
+}

@@ -230,9 +230,13 @@ predictive_models/**/*.pt
 predictive_models/**/*.pth
 predictive_models/**/*.onnx
 predictive_models/**/*.parquet
+!predictive_models/snapshots/*.parquet
 predictive_models/**/*.csv
 Model/football_pitch_detection.pt
+Model/best.pt
 outputs/
+data/jobs/*
+!data/jobs/.gitkeep
 
 # Local analytics outputs
 /artifacts/xg/

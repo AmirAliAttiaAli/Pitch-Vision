@@ -1,0 +1,22 @@
+{
+  "frames_processed": 30,
+  "passes_detected": 1,
+  "completed_passes": 1,
+  "interceptions": 0,
+  "incomplete_passes": 0,
+  "progressive_passes": 0,
+  "offside_checks": 1,
+  "offside_decisions": {
+    "offside": 0,
+    "onside": 0,
+    "ambiguous_uncertain": 1
+  },
+  "annotated_video": null,
+  "evaluation_overall": null,
+  "offside_evaluation_decisive": null,
+  "temporal_scorer": "kinematic_heuristic",
+  "attacking_direction_by_team": {
+    "0": 1,
+    "1": -1
+  }
+}

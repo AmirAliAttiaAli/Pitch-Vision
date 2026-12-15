@@ -1,0 +1,34 @@
+[
+  {
+    "event_id": "20261215_135305_783840_offside_0001",
+    "match_id": "20261215_135305_783840",
+    "event_type": "offside_check",
+    "frame_id": 45,
+    "timestamp": 1.5,
+    "pass_event_id": "20261215_135305_783840_pass_0001",
+    "actor_track_id": 9,
+    "target_track_id": 16,
+    "team_id": 1,
+    "second_last_defender_id": 10,
+    "attacking_direction": -1,
+    "offside_line_x": 33.982,
+    "attacker_x": 43.331,
+    "ball_x": 38.496,
+    "margin_m": -9.349,
+    "margin_px": -222.0,
+    "uncertainty_m": 1.091,
+    "uncertainty_px": 0.0,
+    "decision": "ambiguous_uncertain",
+    "confidence": 0.2,
+    "coordinate_mode": "metric_pitch",
+    "uncertainty_flags": [
+      "low_calibration_confidence"
+    ],
+    "participants": [
+      9,
+      16,
+      10
+    ],
+    "disclaimer": "Experimental broadcast-geometry estimate only; NOT an official VAR decision."
+  }
+]

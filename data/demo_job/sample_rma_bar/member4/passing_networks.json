@@ -1,0 +1,78 @@
+{
+  "0": {
+    "match_id": "20261215_135305_783840",
+    "team_id": 0,
+    "team_name": "Team A",
+    "coordinate_mode": "metric_pitch",
+    "summary": {
+      "total_completed_passes": 0,
+      "unique_players": 0,
+      "unique_connections": 0,
+      "network_density": 0.0,
+      "reciprocity": 0.0,
+      "avg_pass_distance": 0.0,
+      "distance_unit": "meters",
+      "progressive_pass_rate": 0.0,
+      "involvement_gini": 0.0,
+      "top_hub_track_id": null
+    },
+    "nodes": {},
+    "edges": []
+  },
+  "1": {
+    "match_id": "20261215_135305_783840",
+    "team_id": 1,
+    "team_name": "Team B",
+    "coordinate_mode": "metric_pitch",
+    "summary": {
+      "total_completed_passes": 1,
+      "unique_players": 2,
+      "unique_connections": 1,
+      "network_density": 0.5,
+      "reciprocity": 0.0,
+      "avg_pass_distance": 7.25,
+      "distance_unit": "meters",
+      "progressive_pass_rate": 0.0,
+      "involvement_gini": 0.0,
+      "top_hub_track_id": 16
+    },
+    "nodes": {
+      "9": {
+        "track_id": 9,
+        "team_id": 1,
+        "avg_x": 33.7,
+        "avg_y": 16.12,
+        "passes_sent": 1,
+        "passes_received": 0,
+        "total_involvement": 1,
+        "out_degree": 1,
+        "in_degree": 0,
+        "betweenness_centrality": 0.0,
+        "pagerank_centrality": 0.3509
+      },
+      "16": {
+        "track_id": 16,
+        "team_id": 1,
+        "avg_x": 43.48,
+        "avg_y": 39.1,
+        "passes_sent": 0,
+        "passes_received": 1,
+        "total_involvement": 1,
+        "out_degree": 0,
+        "in_degree": 1,
+        "betweenness_centrality": 0.0,
+        "pagerank_centrality": 0.6491
+      }
+    },
+    "edges": [
+      {
+        "source_id": 9,
+        "target_id": 16,
+        "weight": 1,
+        "progressive_count": 0,
+        "avg_distance": 7.25,
+        "avg_confidence": 0.918
+      }
+    ]
+  }
+}

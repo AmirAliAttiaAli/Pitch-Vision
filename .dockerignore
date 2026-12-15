@@ -1,0 +1,19 @@
+.git
+.gitignore
+__pycache__
+*.pyc
+.pytest_cache
+.venv
+venv
+env
+.env
+data/jobs/*
+!data/jobs/.gitkeep
+datasets/predictive/raw/*
+datasets/predictive/processed/*
+outputs/
+experiments/notebooks/
+football_detector_v2/
+*.mp4
+!Test Data/test_video.mp4
+Model/football_detector_best.pt
