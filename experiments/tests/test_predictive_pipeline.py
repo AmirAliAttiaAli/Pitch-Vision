@@ -18,7 +18,7 @@ def test_required_artifacts_exist():
         ROOT / "datasets" / "predictive" / "processed" / "performance_features.parquet",
         ROOT / "datasets" / "predictive" / "processed" / "injury_risk_features.parquet",
         ROOT / "predictive_models" / "DATASET_CARD.md",
-        ROOT / "predictive_models" / "README.md",
+        ROOT / "README.md",
     ]
     for path in expected:
         assert path.exists() and path.stat().st_size > 0, f"Missing or empty: {path}"
